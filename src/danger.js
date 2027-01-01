@@ -19,11 +19,15 @@ export function createDanger({ g, D, alarm, people: N, diner: X, beam: Y, L, roo
   g.on('find', (e) => { const p = nameOf(e.who); if (e.deed) { X.show(e.deed, e.who); return; } if (Z.lessonFind) { Z.lessonFind(); return; } p.busy = 'react'; p.n.mood('suspicious', 2.6).play('think'); p.n.say(N.line('shrug'), 2); });
   g.on('clear', (e) => { lit(false); for (const id of N.locals) N.calm(id, e.why); });
   g.on('film', (e) => { Z.last = [...P.pos]; lit(true); N.film(e.id, true); }); g.on('film.off', (e) => { Z.last = [...P.pos]; if (e.id) N.film(e.id, false); if (!alarm.busy()) lit(false); });
-  g.on('snap', (e) => { A.sfx('shutter'); fx.flash('#ffffff', 0.35); const p = nameOf(e.id); p?.n.say(L(['SENT!', 'ОТПРАВЛЕНО!']), 1.6); g.after(1.2, () => { for (const id of N.locals) if (N.all[id].busy === 'film') N.film(id, false); }); D.state.photos++; });
+  g.on('snap', (e) => { A.sfx('shutter'); fx.flash('#ffffff', 0.35); const p = nameOf(e.id); p?.n.say(L(N.sent ?? ['SENT!', 'ОТПРАВЛЕНО!']), 1.6); g.after(1.2, () => { for (const id of N.locals) if (N.all[id].busy === 'film') N.film(id, false); }); D.state.photos++; });
   g.on('doubt', (e) => { const p = nameOf(e.id); if (!p || p.agent || p.busy || p.down) return; p.n.say(N.line(e.id === 'earl' ? 'earlDoubt' : 'doubt'), 1.9).mood('dizzy', 2); }); g.on('deed.done', (e) => alarm.spend(e.id));
-  g.on('beige', () => { lit(true); A.sfx('van', { vol: 1 }); g.after(ALARM.CALL - 2.2, () => { if (alarm.mode !== 'beige') return; A.sfx('doorbell'); N.enter(); }); });      // к нулю они уже в зале g.on('beige.out', () => { N.leave(); lit(false); });
-  g.on('flash', () => { fx.flash('#d9b8ff', 0.9); A.sfx('flashbulb'); g.hands.gesture('blast', { sec: 0.4 }); for (const id of N.locals) { const p = N.all[id]; if (p.down) continue; if (p.busy === 'film') N.film(id, false); p.busy = null; p.blind = g.now + 4; p.n.mood('dizzy', 3.5).say(L(['…What was I doin’?', '…А что я делал?'.replace('делал', id === 'donna' ? 'делала' : 'делал')]), 2.2); } N.home(); lit(false); });
-  g.on('caught', () => { N.pounce(); X.face?.(N.all.agent_a.n.headPos(), 0.45); for (const p of Object.values(N.all)) if (p.agent) N.goTo(p, [...P.pos], { run: true, near: 0.9, sec: 2 }); lit(false); g.hides.glow(false); g.after(0.9, () => trunk.run()); });
+  // к нулю они уже в зале
+  g.on('beige', () => { lit(true); A.sfx('van', { vol: 1 }); g.after(ALARM.CALL - 2.2, () => { if (alarm.mode !== 'beige') return; A.sfx('doorbell'); N.enter(); }); });
+  g.on('peek', () => { A.sfx('sting'); for (const p of Object.values(N.all)) if (p.agent && p.on) { p.n.lookAt('player'); } N.say('agent_a', L(['…Did that one MOVE?', '…Оно ШЕВЕЛЬНУЛОСЬ?']), 1.4); });
+  g.on('beige.out', () => { N.leave(); lit(false); A.sfx('doorbell'); g.after(0.5, () => A.sfx('chime2', { vol: 0.8 })); });
+  // спрятался — луч гаснет, вещь падает: светящаяся вещь перед носом у бежевого выдала бы
+  g.on('hide.in', () => { Y.drag?.stop(); if (P.held) W.drop({ soft: true }); Y.ray(() => null, 0.1, 0); Y.on = 0; });
+  g.on('caught', () => { N.pounce(); X.face?.(N.all.agent_a.n.headPos(), 0.45); for (const p of Object.values(N.all)) if (p.agent) N.goTo(p, [...P.pos], { run: true, near: 0.9, sec: 2 }); lit(false); g.hides.glow(false); Z.taken = true; g.after(0.9, () => trunk.run()); }); g.on('dumped', () => { Z.taken = false; });
   Z.tick = (dt) => { if (X.off) return; if (!P.hide) Z.last = [...P.pos]; alarm.nofail = g.nofail; alarm.tick({ dt, eyes: N.eyes(), beam: Y.lit && X.hold?.s.id !== D.final.id, hidden: P.hidden || !!P.hide && g.hides.phase !== 'out' }); };
   Z.reset = () => { alarm.reset(); lit(false); N.away(); N.home(); }; return Z;
 }

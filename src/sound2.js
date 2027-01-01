@@ -1,6 +1,7 @@
 /* src/sound2.js — звуки заправки: утка, гудок, хор, голос Зиба в трубке, надувной. */
 export function sounds2(A) {
   const add = (n, f) => A.add(n, f);
+  add('count', (t, h, p) => { t({ f: 980 * p, d: 0.06, v: 0.2, type: 'square' }); h({ f: 2400, d: 0.02, v: 0.3 }); });
   add('rec', (t) => { t({ f: 1560, d: 0.07, v: 0.16 }); t({ f: 1560, d: 0.07, v: 0.16, at: 0.12 }); });
   add('quack', (t, h, p) => { t({ f: 1150 * p, f2: 1750 * p, a: 0.02, d: 0.12, v: 0.4, type: 'square' }); t({ f: 1700 * p, f2: 900 * p, a: 0.01, d: 0.16, v: 0.35, type: 'triangle', at: 0.13 }); });
   add('horn', (t, h, p) => { for (const f of [311, 392]) t({ f: f * p, a: 0.02, d: 0.42, v: 0.32, type: 'sawtooth' }); });

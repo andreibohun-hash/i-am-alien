@@ -5,7 +5,7 @@ import { createPeople, NAME } from './people.js';
 import { createDiner } from './diner.js';
 import { createFinale } from './finale.js';
 
-export { NAME }; export const KEY = 'deeds', MIDDLE = [19.2, 1, 13.4], SPOTS = { door: room.START, kitchen: { at: [18.9, 0, 10.35], yaw: 90 }, desert: room.DUMP };
+export { NAME, room }; export const KEY = 'deeds', MIDDLE = [19.2, 1, 13.4], SPOTS = { door: room.START, kitchen: { at: [18.9, 0, 10.35], yaw: 90 }, desert: room.DUMP };
 export const places = () => [['door', 'Front door', 'Вход'], ['kitchen', 'Kitchen', 'Кухня'], ['desert', 'Desert', 'Пустыня'], ...[...DEEDS, FINAL].map((d) => [d.id, ...d.title])].map(([id, en, ru], i) => ({ id, label: { en, ru }, group: i < 3 ? 'Diner' : 'Diner: deeds' }));
 export async function create({ g, raw, beam, alarm, L, save }) {
   await raw.world.place('assets/place/diner', { props: { jukebox_1: { grab: false }, skull_1: { mass: 1.4, grab: 'one' } } });

@@ -9,6 +9,8 @@ export function createSteer({ g }) {
   for (const k of ['pointerup', 'pointercancel']) addEventListener(k, (e) => { if (ptr?.id === e.pointerId) ptr = null; }, true);
   T.step = (dt) => { const a = Math.abs(angDiff(y0, P.yaw)) + Math.abs(P.pitch - p0); T.dy = P.pitch - p0; T.path = Math.max(0, a - own); T.idle = T.path > 0.004 ? 0 : T.idle + dt; y0 = P.yaw; p0 = P.pitch; own = 0; };
   T.to = (q) => { const e = W.eye(), v = q.map((x, i) => x - e[i]); return [angDiff(P.yaw, Math.atan2(-v[0], -v[2])), Math.atan2(v[1], Math.hypot(v[0], v[2])) - P.pitch]; };
+  /** Дело само повернуло взгляд на d рад: это не палец. */
+  T.own = (d) => { own += Math.abs(d); };
   /** Угол от взгляда до точки, рад. */
   T.off = (q) => Math.hypot(...T.to(q));
   T.glide = (q, dt, k = 1) => { if (T.idle < STEER.IDLE) return; const [a, b] = T.to(q), m = Math.hypot(a, b), s = Math.min(1, STEER.GLIDE * k * dt / (m || 1)); P.yaw += a * s; P.pitch += b * s; own += (Math.abs(a) + Math.abs(b)) * s; };

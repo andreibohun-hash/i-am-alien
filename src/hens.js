@@ -1,0 +1,27 @@
+/* src/hens.js — пять кур: клюют вразброс; кого коснулся луч — та летит за ним цепочкой; довёл до жёрдочки — рассаживаются по росту звука. Ни одну не роняем: летят сами, куры довольны. */
+import { SPOT } from './room3.js';
+export const HENS = { N: 5, TOUCH: 0.17, GAP: 0.34, LEAD: 2.4, PERCH: [112.7, 1.9, 14], WAIT: 5 };      // рад: «коснулся»; с между курами в цепочке; м: где висит первая; с: отпустил — неполная цепочка висит и ждёт, полная ждёт сколько надо
+const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]), N5 = [1, 1.125, 1.25, 1.5, 1.7];
+export async function createHens({ g, N, K }) {
+  const { THREE, W, view, fx, player: P } = g, R = g.rng, H = { list: [] }, trail = []; let born = 0, landAt = 0, ledAt = -9;
+  for (let i = 0; i < HENS.N; i++) { const s = SPOT['hens_' + (i + 1)], m = await K.model('chicken') ?? new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10).translate(0, 0.2, 0), view.light.teach(new THREE.MeshStandardMaterial({ color: '#f2e6d0' }), 'dyn')), r = new THREE.Group(); m.position.set(0, 0, 0); r.add(m); view.scene.add(r); H.list.push({ i, r, home: s.at, at: [...s.at], yaw: s.yaw * Math.PI / 180, state: 'free', peck: R() * 6, next: R() * 3, v: 0, size: 0.9 + R() * 0.2 }); }
+  H.show = (x) => { for (const h of H.list) h.r.visible = x; }; H.free = () => H.list.filter((h) => h.state === 'free'); H.mid = (h) => [h.at[0], h.at[1] + 0.25, h.at[2]]; H.chain = () => H.list.filter((h) => h.state === 'chain').sort((a, b) => a.n - b.n);
+  /** Сколько сейчас в воздухе или уже на жёрдочке: этим счётом живут и карточка, и слова. */
+  H.up = () => H.list.filter((h) => h.state !== 'free' && h.state !== 'down').length;
+  const seat = (k) => [HENS.PERCH[0], HENS.PERCH[1], HENS.PERCH[2] - 0.9 + k * 0.45], cluck = (h, p = 1, s = 'cluck') => K.sfx(s, h.at, { pitch: p * (0.9 + h.i * 0.07), vol: 0.9 });
+  /** Взгляд с лучом: касание — новая в цепочке. → сколько всего летит */
+  H.touch = () => { for (const h of H.free()) { const q = H.mid(h), [a, b] = K.steer.to(q); if (flat(q, P.pos) < 6.5 && Math.abs(a) < HENS.TOUCH && Math.abs(b) < 0.3) { h.state = 'chain'; h.n = born++; h.since = g.now; cluck(h, 1.1, 'bwaak'); fx.burst(q, 'stars', { n: 7 }); fx.buzz(12); K.step('hens', 'h' + h.i); break; } } return born; };
+  H.lead = (q) => { const gap = g.now - ledAt; if (gap > 0.15) for (const t of trail) t.t += gap; ledAt = g.now; trail.unshift({ at: [...q], t: g.now }); if (trail.length > 240) trail.length = 240; };
+  H.land = () => { if (landAt) return; landAt = g.now; H.chain().forEach((h, k) => { h.state = 'land'; h.from = [...h.at]; h.to = seat(k); h.since = g.now + k * 0.22; h.k = k; }); };
+  H.sit = () => { H.list.forEach((h, k) => { h.state = 'perch'; h.at = seat(k); h.yaw = -Math.PI / 2; h.k = k; }); };
+  /** Не дождались — мягко спускаются домой и снова клюют; касание уже зачтено, но в цепочку их надо вернуть. */
+  H.loose = () => { if (landAt) return; for (const h of H.chain()) { h.state = 'down'; h.from = [...h.at]; h.since = g.now; } trail.length = 0; };
+  H.step = (dt) => { const idle = g.now - ledAt > 0.15; if (idle && !landAt && g.now - ledAt > HENS.WAIT && H.up() && H.up() < HENS.N) H.loose(); for (const h of H.list) { const r = h.r; let tip = 0, flap = 0;
+    if (h.state === 'free') { h.next -= dt; if (h.next < 0) { h.next = 1.5 + R() * 3; h.goal = [h.home[0] + (R() - 0.5) * 1.1, 0, h.home[2] + (R() - 0.5) * 1.1]; if (flat(h.at, P.pos) < 7 && R() < 0.5) cluck(h, 1, 'cluck'); } const d = h.goal ? flat(h.at, h.goal) : 0; if (d > 0.08) { h.yaw = Math.atan2(h.goal[0] - h.at[0], h.goal[2] - h.at[2]); h.at[0] += Math.sin(h.yaw) * dt * 0.55; h.at[2] += Math.cos(h.yaw) * dt * 0.55; h.at[1] = Math.abs(Math.sin(g.now * 11 + h.i)) * 0.035; } else { h.at[1] = 0; h.peck += dt * 5; tip = Math.max(0, Math.sin(h.peck)) ** 3 * 0.7; } }
+    else if (h.state === 'chain' && idle) { h.at[1] += Math.sin(g.now * 9 + h.i * 2) * 0.006; flap = 1; }      // отпустил — висят, где были
+    else if (h.state === 'chain') { const w = g.now - h.n * HENS.GAP; let t = trail.find((x) => x.t <= w) ?? trail.at(-1); if (t) { const k = Math.min(1, dt * (4 + Math.min(1, g.now - h.since) * 8)), was = [...h.at]; for (let i = 0; i < 3; i++) h.at[i] += (t.at[i] - h.at[i]) * k; const v = [h.at[0] - was[0], h.at[2] - was[2]]; if (Math.hypot(...v) > 0.004) h.yaw = Math.atan2(...v); } flap = 1; h.at[1] += Math.sin(g.now * 9 + h.i * 2) * 0.006; }
+    else if (h.state === 'down') { const k = Math.min(1, (g.now - h.since) / 1.1); for (let i = 0; i < 3; i++) h.at[i] = h.from[i] + (h.home[i] - h.from[i]) * k + (i === 1 ? Math.sin(k * Math.PI) * 0.2 : 0); flap = 1; if (k >= 1) h.state = 'free'; }
+    else if (h.state === 'land') { const k = Math.max(0, Math.min(1, (g.now - h.since) / 0.5)); for (let i = 0; i < 3; i++) h.at[i] = h.from[i] + (h.to[i] - h.from[i]) * k + (i === 1 ? Math.sin(k * Math.PI) * 0.35 : 0); flap = 1; if (k >= 1) { h.state = 'perch'; h.yaw = -Math.PI / 2; K.sfx('cluck', h.at, { pitch: N5[h.k], vol: 1.2 }); fx.burst(h.at, 'poof', { n: 4 }); if (h.k === 4) { K.step('hens', 'perch'); g.after(0.5, () => { for (const x of H.list) x.pop = g.now; K.sfx('bwaak', h.at, { pitch: 1.3 }); }); } } }
+    const pop = h.pop ? Math.max(0, 1 - (g.now - h.pop) / 0.5) : 0; r.position.set(h.at[0], h.at[1] + Math.abs(Math.sin(pop * 9)) * 0.18 * pop, h.at[2]); r.rotation.set(tip, h.yaw, flap ? Math.sin(g.now * 24 + h.i) * 0.28 : 0, 'YXZ'); r.scale.set(h.size * (1 + (flap ? Math.abs(Math.sin(g.now * 24)) * 0.22 : 0)), h.size, h.size); } };
+  return H;
+}

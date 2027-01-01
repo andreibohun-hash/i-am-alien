@@ -1,6 +1,7 @@
 /* src/go.js — «иди сам»: тап по метке, стрелке у края, карточке дела или далёкой светящейся вещи — герой сам идёт по проходимому пути, доворачивает взгляд и встаёт лицом к цели.
    Палец на экране (стик или поворот) и клавиша шага отменяют сразу. Дорогу считает way.js. Ещё здесь: идёшь стиком к цели и не крутишь камеру — взгляд мягко подруливает по пути. */
 import { clamp, ease, angDiff } from '../kit/math.js';
+import { OWN } from './own.js';
 
 export const GO = {
   NEAR: 1.3, HIDE: 0.75,      // м: где встать у вещи; у входа в укрытие
@@ -8,6 +9,7 @@ export const GO = {
   TOES: 0.66, SLOW: 40,       // доля стика на цыпочках (рядом спят; круг тишины — 0,72, src/ch3.js); с: и столько на дорогу
   TURN: 0.2, RATE: 3.6,       // с и рад/с: как плавно и как быстро поворачивает взгляд
   STUCK: 0.7, MAX: 25,        // с без движения — новый путь, во второй раз (на улице — в четвёртый: там тесно от надувных) — стоп; дольше не идёт
+  SQUEEZE: 0.45, HOP: 0.12,   // с: столько толкается с человеком в узком проходе; столько упирается в ступеньку
   TAPS: 2, MOVED: 0.3, FREE: 1.2,        // столько тапов по метке подряд не сдвинули героя на столько метров за столько секунд — «I’m stuck» сам и дальше к цели
   HELP: 0.8, CONE: 0.9, QUIET: 0.5,      // подруливание: за сколько секунд, в каком секторе (рад), сколько ждать после поворота пальцем
 };
@@ -24,10 +26,10 @@ export function createGo({ g, way, busy = () => false }) {
   G.edge = () => null;
   // G.hush — «рядом спят»: идёт на цыпочках (глава 3 подставляет своё)
   /** to — точка или функция (цель может переехать); near — где встать; done — позвать, дойдя; run — бегом; keep — не бросать в тревогу; sure — не бросать, даже пока идёт чья-то реакция (hunt.js: нырок). */
-  G.to = (to, { near = GO.NEAR, done = null, run = false, keep = false, sure = false } = {}) => {
+  G.to = (to, { near = GO.NEAR, done = null, run = false, keep = false, sure = false, leave = false } = {}) => {
     const f = typeof to === 'function' ? to : () => to, p = f(); if (!p || !sure && busy() || P.hide || !P.enabled) return false;
     const path = way.route(p), edge = keep || sure || done || flat(p, P.pos) < near ? null : G.edge(path, p); if (edge) { if (!G.used) { G.used = true; g.save.patch({ goUsed: true }); } g.emit('go.edge', { edge, next: [...(path[0] ?? p)] }); return false; }
-    knock(); A = { f, near, done, run, keep, sure, to: [...p], path, t: 0, best: Infinity, at: 0, tries: 0, face: 0 }; G.on = true; if (P.seat) P.seat = null; if (!G.used) { G.used = true; g.save.patch({ goUsed: true }); } g.emit('go.start', {}); return true;
+    knock(); A = { f, near, done, run, keep, sure, leave, to: [...p], path, t: 0, best: Infinity, at: 0, tries: 0, face: 0 }; G.on = true; if (P.seat) P.seat = null; if (!G.used) { G.used = true; g.save.patch({ goUsed: true }); } g.emit('go.start', {}); return true;
   };
   /** Страховка: игрок жмёт «иди», а герой стоит. Считает начатые походы; дошёл, встал у края или занят сценой — не счёт. */
   const J = { from: null, n: 0, at: 0 }, knock = () => { if (!J.from || flat(J.from, P.pos) > GO.MOVED) { J.from = [...P.pos]; J.n = 0; } J.n++; J.at = g.now; };
@@ -37,7 +39,7 @@ export function createGo({ g, way, busy = () => false }) {
   };
   /** К тому, на что показывает метка: к делу или, в тревогу, к укрытию. */
   G.room = () => null;      // своё расстояние до места: у камина — на шаг дальше (ch1.js)
-  G.way = () => (way.alarm ? G.hide?.(way.hide ?? g.hides.closest()?.h) : G.look?.() || G.to(() => way.goal, { near: G.room(way.goal) ?? GO.NEAR })) || false;
+  G.way = () => { if (!way.alarm && G.own?.on && way.goal && way.long < OWN.LAST + 0.7) { G.own.help = true; G.own.on = false; } return (way.alarm ? G.hide?.(way.hide ?? g.hides.closest()?.h) : G.own?.on ? G.to(() => way.goal, { near: Math.max(OWN.LAST, G.room(way.goal) ?? GO.NEAR), leave: true }) : G.look?.() || G.to(() => way.goal, { near: G.room(way.goal) ?? GO.NEAR })) || false; };      // G.own (own.js): игрок ходит сам — довести почти до места и отдать
 
   /** То же, но пальцем по самой метке: значит, про неё уже знает (lead.js). */
   G.tap = () => { if (!way.alarm) G.tapped = true; return G.way(); };
@@ -59,11 +61,11 @@ export function createGo({ g, way, busy = () => false }) {
     if (P.hide) { after = null; J.n = 0; } jam(now);      // спрятался — прежний поход забыт: сам к делу не пойдёт
     // пришёл, а вещь отъехала (пнул, задел) и пальцем ещё не трогали — догоняем, не больше двух раз
     if (!A && after) { const w = after, p = w.f(); if (now > w.till || w.n > 1 || !p || P.held || way.alarm || busy()) after = null; else if ((w.off = ready(p) ? 0 : w.off + dt) > 0.35) { after = null; if (G.to(w.f)) A.again = w.n + 1; } }
-    if (!A) { help(dt, now); last = P.yaw; return; } last = P.yaw; lookAt = -9;
+    squeeze(now); if (!A) { help(dt, now); shove(now); last = P.yaw; return; } last = P.yaw; lookAt = -9;
     if (!A.sure && busy() || P.hide || !P.enabled || g.hud.opened || !A.keep && g.hides.lit !== null) return stop('busy'); A.t += dt; if (A.t > (G.hush() ? GO.SLOW : GO.MAX)) return stop('long');
     const p = A.f(); if (!p) return stop('gone'); if (flat(p, A.to) > 0.4 && level()) { A.path = way.route(p); A.to = [...p]; A.best = Infinity; }
     const same = true; while (A.path.length > 1 && flat(A.path[0], P.pos) < 0.22 && true) { A.path.shift(); A.best = Infinity; } way.walk = A.path;
-    const D = flat(p, P.pos), end = A.path.length < 2;
+    let D = flat(p, P.pos); const end = A.path.length < 2; if (A.leave) { let a = P.pos; D = 0; for (const q of A.path) { D += flat(a, q); a = q; } D += flat(a, p); if (D < A.near || end && flat(A.path[0] ?? p, P.pos) < 0.25) return stop('there'); }
     if (A.face || same && end && D < A.near) {
       P.move = [0, 0]; if (A.done) { const f = A.done; stop('there'); f(); return; }
       // дошёл — это когда вещь в прицеле и кнопка горит. Лежит под ногами или отъехала от пинка — отступаем, подходим, доворачиваем
@@ -77,6 +79,15 @@ export function createGo({ g, way, busy = () => false }) {
     turn(dt, yawTo(P.pos, q), same && D < 2.4 && end ? clamp(Math.atan2(p[1] - g.W.eye()[1], D), -0.8, 0.6) : -0.12);
     const back = Math.max(0, Math.cos(angDiff(P.yaw, yawTo(P.pos, q)))), k = A.run ? 1 : (G.hush() ? GO.TOES : GO.PACE) * (0.35 + 0.65 * back); P.move = stickTo(P.pos, P.yaw, q, k);
   };
+  /** Идёт стиком прямо в закрытую дверь — толкает её плечом: искать для неё кнопку незачем. Туалет — рукой: там никого. */
+  /** В узком проходе (кухня, за стойкой) человек и игрок толкались бы без конца: через SQUEEZE секунд тот, кто умеет уступать, пропускает сквозь себя. */
+  let hopAt = 0; const hop = (now) => { const x = wx(P.move), z = wz(P.move), l = Math.hypot(x, z) || 1, q = [P.pos[0] + x / l * 0.4, P.pos[1] + 0.55, P.pos[2] + z / l * 0.4], r = g.W.ray(q, [q[0], P.pos[1] - 0.1, q[2]], { onlyStatic: true }), up = r.clear ? 0 : r.pos[1] - P.pos[1]; if (up < 0.05 || up > 0.26 || !g.W.ray([P.pos[0], P.pos[1] + 0.5, P.pos[2]], q, { onlyStatic: true }).clear) return; hopAt = now + 0.5; P.jumpAt = g.W.t; };      // бордюр: кит на него не заходит — перешагивает прыжком
+  let thin = null, thinAt = 0; function squeeze(now) { if (Math.hypot(...P.move) < 0.35 || P.hide || !thin || flat(thin, P.pos) > 0.12 || now < thinAt) { thin = [...P.pos]; thinAt = now; return; } if (now - thinAt > GO.HOP && now > hopAt) hop(now); if (now - thinAt < GO.SQUEEZE) return; for (const n of g.W.npcs) if (n.yields && !n.sits && flat(n.pos, P.pos) < n.radius + 0.55) n.pass = true; }
+  const wx = (m) => m[0] * Math.cos(P.yaw) - m[1] * Math.sin(P.yaw), wz = (m) => -m[0] * Math.sin(P.yaw) - m[1] * Math.cos(P.yaw);      // стик → метры мира
+  let doorAt = 0, held = null, heldAt = 0; function shove(now) {
+    const m = P.move; if (Math.hypot(...m) < 0.5 || !held || flat(held, P.pos) > 0.15) { held = [...P.pos]; heldAt = now; } else if (now - heldAt > GO.STUCK) { heldAt = now; const q = way.next(); if (q && Math.cos(angDiff(Math.atan2(-wx(m), -wz(m)), yawTo(P.pos, q))) > 0.5) { way.road.bump?.(q); way.again?.(); } }      // уткнулся, идя по метке, — метка показывает другой ход
+    if (now < doorAt || Math.hypot(...m) < 0.5 || P.hide || P.seat || !P.enabled || busy()) return; doorAt = now + 0.15; const x = wx(m), z = wz(m), l = Math.hypot(x, z), d = way.road.closed?.([P.pos[0] + x / l * 0.45, 0, P.pos[2] + z / l * 0.45]); if (!d || d.id === 'restroom') return; g.W.use(d, true, 'player'); doorAt = now + 1;
+  }
   /** Ведёт стик в сторону цели, камеру не трогают — взгляд чуть подруливает к следующему углу дороги. */
   function help(dt, now) {
     if (Math.abs(angDiff(last, P.yaw)) > 1e-4) lookAt = now; const m = P.move; if (now - lookAt < GO.QUIET || !(m[1] > 0.5) || Math.abs(m[0]) > 0.5 || P.hide || P.seat || P.held?.grab === 'drag' || busy()) return;

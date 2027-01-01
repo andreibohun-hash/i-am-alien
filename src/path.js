@@ -34,17 +34,28 @@ export function createPath({ g }) {
   const W = g.W, P = g.player, R = W.R, G = {}, cache = new Map(), q0 = { x: 0, y: 0, z: 0, w: 1 };
   let owner = new Map(), seen = -9; const list = () => { if (W.t - seen < 1) return; seen = W.t; owner = new Map(W.props.map((p) => [p.body?.handle, p])); }, npc = (b) => W.npcs.some((n) => n.body?.handle === b.handle);
   /** Дверь, которую можно открыть рукой, дороге не преграда: «иди сам» её толкнёт. */
-  G.door = (p) => !!p && /^(entrance|kitchen|restroom|back|shop_[lr]|stock|lot|booth)$/.test(p.id) && !!p.use; const solid = (c) => { const b = c.parent(); if (c.handle === P.col.handle || c.isSensor()) return false; if (!b) return true; const p = owner.get(b.handle); return p ? !G.door(p) && p !== P.held && (p.fixed || p.size >= 0.32 && !(p.mass < 1.5 && p.size < 0.6) || p.mass >= 5) : !npc(b); };
+  // башня банок (pyramid) — преграда: лёгкие по одной, вместе держат
+  G.door = (p) => !!p && /^(entrance|kitchen|restroom|back|shop_[lr]|stock|lot|booth)$/.test(p.id) && !!p.use; const hard = (p) => !G.door(p) && p !== P.held && (/^pyramid/.test(p.id) || p.fixed || p.size >= 0.32 && !(p.mass < 1.5 && p.size < 0.6) || p.mass >= 5), solid = (c) => { const b = c.parent(); if (c.handle === P.col.handle || c.isSensor()) return false; if (!b) return true; const p = owner.get(b.handle); return p ? hard(p) : !npc(b); };
+  // открытая створка игроку не мешает: кухонная распахивалась внутрь и запирала его в углу за собой
+  const OPEN = (16 << 16) | 59, shut = new Map(); g.on('use', (e) => { const p = W.prop(e.id); if (!G.door(p) || !p.col) return; if (!shut.has(p.id)) shut.set(p.id, p.col.collisionGroups()); p.col.setCollisionGroups(p.on ? OPEN : shut.get(p.id)); cache.clear(); });
   G.closed = (q) => { const l = Math.hypot(q[0] - P.pos[0], q[2] - P.pos[2]); if (l < 0.05) return null; const a = [P.pos[0], P.pos[1] + 0.8, P.pos[2]], k = Math.min(1.1, l + 0.3) / l, h = W.ray(a, [a[0] + (q[0] - a[0]) * k, a[1], a[2] + (q[2] - a[2]) * k], { ignore: ['player'] }), p = h.clear ? null : W.prop(h.by?.id); return G.door(p) && !p.on ? p : null; };
   let body = null; const shape = () => { const r = P.col.radius(), h = Math.max(0.05, P.col.halfHeight() - LIFT / 2); if (!body || body.radius !== r || body.halfHeight !== h) { body = Object.assign(Object.create(Object.getPrototypeOf(P.col.shape)), P.col.shape, { radius: r, halfHeight: h }); cache.clear(); } return body; };
-  function free(ix, iz) {
-    const key = ix + ',' + iz, v = cache.get(key); if (v && W.t - v.t < TTL) return v.ok; const x = ix * C, z = iz * C; let ok = x > AREA.X[0] && x < AREA.X[1] && z > AREA.Z[0] && z < AREA.Z[1], wide = true;
-    if (ok) { const f = W.ray([x, 1, z], [x, -0.6, z], { onlyStatic: true }); ok = !f.clear && Math.abs(f.pos[1]) < 0.3; } if (ok) { const up = P.body.translation().y - P.pos[1]; for (const [dx, dz] of [[0, 0], [M, M], [-M, M], [M, -M], [-M, -M]]) if (ok && wide && R.intersectionWithShape({ x: x + dx, y: up + LIFT / 2, z: z + dz }, q0, shape(), undefined, P.col.collisionGroups(), undefined, undefined, solid)) { if (dx) wide = false; else ok = false; } }
+  let bumps = [];
+  /** Клетка свободна? Тесная щель, у которой уже упирались, — нет: в обход. */
+  const free = (ix, iz) => { const k = cell(ix, iz); return k === 1 && bumps.some((b) => W.t - b.t < 20 && Math.hypot(ix * C - b.at[0], iz * C - b.at[2]) < 0.7) ? 0 : k; };
+  function cell(ix, iz) {
+    const key = ix + ',' + iz, v = cache.get(key); if (v && W.t - v.t < TTL) return v.ok; const x = ix * C, z = iz * C; let ok = x > AREA.X[0] && x < AREA.X[1] && z > AREA.Z[0] && z < AREA.Z[1], wide = true, floor = 0;
+    if (ok) { const f = W.ray([x, 1, z], [x, -0.6, z], { onlyStatic: true }); ok = !f.clear && Math.abs(f.pos[1]) < 0.3; if (ok) floor = f.pos[1]; } if (ok) { const up = P.body.translation().y - P.pos[1]; for (const [dx, dz] of [[0, 0], [M, M], [-M, M], [M, -M], [-M, -M]]) if (ok && wide && R.intersectionWithShape({ x: x + dx, y: up + LIFT / 2, z: z + dz }, q0, shape(), undefined, P.col.collisionGroups(), undefined, undefined, solid)) { if (dx) wide = false; else ok = false; } }
+    // бордюр или цоколь у самых ног: телом не мешает, но шагом за него цепляешься — место тесное
+    if (ok && wide) { const r = P.col.radius() + 0.03, y = floor + 0.07; for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) if (!W.ray([x, y, z], [x + dx, y, z + dz], { onlyStatic: true }).clear) { wide = false; break; } }
     const k = ok ? wide ? 2 : 1 : 0; cache.set(key, { ok: k, t: W.t + g.rng() }); return k;
   }
   // упёрся на деле — помним, где и куда шёл, и второй раз туда не ведём
-  let bumps = []; G.bump = (q) => { bumps = bumps.filter((b) => W.t - b.t < 20).slice(-7); bumps.push({ at: [...P.pos], yaw: Math.atan2(q[0] - P.pos[0], q[2] - P.pos[2]), t: W.t }); };
+  G.bump = (q) => { bumps = bumps.filter((b) => W.t - b.t < 20).slice(-7); bumps.push({ at: [...P.pos], yaw: Math.atan2(q[0] - P.pos[0], q[2] - P.pos[2]), t: W.t }); };
   const shy = (a, q) => bumps.some((b) => W.t - b.t < 20 && flat(a, b.at) < 0.4 && Math.cos(Math.atan2(q[0] - a[0], q[2] - a[2]) - b.yaw) > 0.8);
-  G.forget = () => { bumps = []; cache.clear(); };
-  return Object.assign(G, { free, to(to) { list(); const a = [P.pos[0], 0, P.pos[2]], out = (x, z) => W.ray([a[0], 0.9, a[2]], [x * C, 0.9, z * C], { onlyStatic: true }).clear; return find(a, [to[0], 0, to[2]], free, { see: (x, z) => touches(W.ray, [x * C, P.eyeH, z * C], [to[0], Math.max(0.3, to[1]), to[2]]), exit: (x, z) => !shy(a, [x * C, 0, z * C]) && out(x, z), leg: bumps.length ? (p, q) => !shy(p, q) : null }); } });
+  /** Можно ли от a пойти прямо на q: первые полтора метра свободны и тут не упирались. */
+  G.open = (a, q) => { if (shy(a, q)) return false; const d = flat(a, q), n = Math.min(d, 1.5); for (let s = 0.1; s < n; s += 0.1) if (!free(Math.round((a[0] + (q[0] - a[0]) * s / d) / C), Math.round((a[2] + (q[2] - a[2]) * s / d) / C))) return false; return true; };
+  G.shy = shy; G.forget = () => { bumps = []; cache.clear(); };
+  return Object.assign(G, { free, to(to) { list(); const a = [P.pos[0], 0, P.pos[2]], out = (x, z) => [0.9, 0.6, 0.3].every((y) => { const u = [a[0], y, a[2]], v = [x * C, y, z * C], h = W.ray(u, v, {}), q = h.clear ? null : W.prop(h.by?.id); return !(q && hard(q)) && (h.clear || W.ray(u, v, { onlyStatic: true }).clear); });      // по поясу и ниже: стойка и капот не выше пояса, дорога звала сквозь них
+    return find(a, [to[0], 0, to[2]], free, { see: (x, z) => touches(W.ray, [x * C, P.eyeH, z * C], [to[0], Math.max(0.3, to[1]), to[2]]), exit: (x, z) => !shy(a, [x * C, 0, z * C]) && out(x, z), leg: bumps.length ? (p, q) => !shy(p, q) : null }); } });
 }
