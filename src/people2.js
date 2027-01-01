@@ -30,15 +30,16 @@ export async function createPeople({ g, L, cam, calm }) {
   // ---------- объектив: где телефон и куда смотрит ----------
   T.aim = 0; T.rec = false; const lens = (dt) => {
     const n = T.n, h = n.headPos(), to = typeof T.look === 'function' ? T.look() : T.look, want = to ? yawTo(n.pos, to) : T.pan ?? n.body.yaw / DEG, sp = (T.busy === 'film' ? CAM.CHASE : to ? 150 : CAM.TURN) * dt, d = turn(T.aim, want); T.aim += Math.max(-sp, Math.min(sp, d)); const walking = !!T.goal; if (walking && !to) T.aim += turn(T.aim, n.body.yaw / DEG) * Math.min(1, dt * 5);
-    const y = T.aim * DEG, s = Math.sin(y), c = Math.cos(y); if (!walking && !n.busy) n.turnTo(T.aim); cam.yaw = T.aim; cam.at = [h[0] + s * 0.4 + c * -0.06, n.pos[1] + CAM.HIGH, h[2] + c * 0.4 + s * 0.06]; cam.on = T.rec && !T.down && !cam.lost && g.now > T.blind; cam.ground = (n.pos[2] > 18 && n.pos[2] < 19.55 ? 0.1 : 0) + 0.03;
+    const y = T.aim * DEG, s = Math.sin(y), c = Math.cos(y); if (!walking && !n.busy) n.turnTo(T.aim); cam.yaw = T.aim; cam.at = [h[0] + s * 0.4 + c * -0.06, n.pos[1] + CAM.HIGH, h[2] + c * 0.4 + s * 0.06]; cam.away = /^(react|call|dance)$/.test(T.busy ?? ''); cam.on = T.rec && !T.down && !cam.lost && g.now > T.blind; cam.ground = (n.pos[2] > 18 && n.pos[2] < 19.55 ? 0.1 : 0) + 0.03;
   };
   const arm = (on) => { if (T.armed === on) return; T.armed = on; T.n.pose(on ? 'phone' : null); };
 
   // ---------- день Тайлера: идёт, снимает, листает ----------
-  let leg = 2, pan = -1, nap = false; N.leg = (k) => { leg = k; T.there = false; };
+  let leg = 2, pan = -1, nap = false; N.leg = (k) => { leg = k; T.there = false; }; N.legNow = () => ((leg % ROUND.length) + ROUND.length) % ROUND.length;
   const round = () => {
     if (T.busy || T.goal || T.down || cam.lost) return; const R = ROUND[((leg % ROUND.length) + ROUND.length) % ROUND.length];
     if (!T.there) { T.rec = false; T.look = null; goTo(T, R.at, { speed: 1.35, sec: 12, done: () => { T.there = true; nap = false; pan = -1; T.pan = T.aim = R.pan[0]; T.rec = true; T.until = g.now + (N.keen?.() ? 14 : 7.5); arm(true); if (flat(T.n.pos, P.pos) < 9) say('tyler', line('intro'), 2.2); } }); arm(true); return; }
+    if (N.keen?.() && !nap) { T.pan = R.pan[0] + Math.sin(g.now * 0.7) * 6; if (flat(T.n.pos, P.pos) < 8) T.until = Math.max(T.until, g.now + 1.5); if (g.now <= T.until) return; }      // дело про его кадр: камера почти стоит, за ней не надо бегать
     if (g.now > T.until) { if (!nap) { nap = true; T.rec = false; T.until = g.now + (N.keen?.() ? 1.6 : 4.2); T.n.mood('sad', 3); if (flat(T.n.pos, P.pos) < 7) say('tyler', line('scroll'), 2); return; } T.there = false; if (!N.keen?.()) leg++; return; }
     if (!nap) { const q = R.pan, k = Math.floor((1 - (T.until - g.now) / 7.5) * 3.99); if (k !== pan) { pan = k; T.pan = q[((k % q.length) + q.length) % q.length]; } }
   };

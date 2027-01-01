@@ -10,7 +10,7 @@ export const SETS = [
 ];
 const hide = (id, at, look, exit, eye, label, front) => ({ id: 'm-' + id, at, look, exit, eye, label, front });
 export const HIDES = [
-  hide('aliens', [28.8, 0, 17.2], [33.5, 0.9, 14.9], [29.75, 0, 16.55], 1.02, ['Among your people', 'К своим'], { k: 'curtain', color: '#6fae2c' }),
+  hide('aliens', [28.8, 0, 17.2], [32.9, 1.5, 15.5], [29.75, 0, 16.55], 1.02, ['Among your people', 'К своим'], { k: 'curtain', color: '#6fae2c' }),
   hide('counter', [35.58, 0, 16.35], [33, 0.7, 14.6], [36.35, 0, 16.3], 0.62, ['Under the counter', 'Под прилавок'], { k: 'wood', side: 'right', color: '#1f6f66' }),
   hide('cooler', [33.77, 0.1, 11.45], [33.6, 0.9, 15], [33.75, 0, 12.35], 1.0, ['Into the cooler', 'В холодильник'], { k: 'wood', side: 'left', color: '#b9c9cf' }),
   hide('box', [34.4, 0.01, 10.35], [31.2, 0.7, 9.3], [34.4, 0, 9.3], 0.8, ['Into the box', 'В коробку'], { k: 'wood', side: 'right', color: '#a9814f' }),

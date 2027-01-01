@@ -34,7 +34,7 @@ const g = await createGame({
 document.head.append(css); g.view.keep(/^(static_hall|far_hall|static_ext)/);      // стойку и крышу финал вырезает на ходу (finale.js)
 const { player: P, W } = g, ru = g.lang === 'ru', L = (x) => (Array.isArray(x) ? x[ru ? 1 : 0] : x ?? ''), root = g.hud.root, flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 // ---------- какая глава: по ссылке, по сохранению; до неё грузится только её место ----------
-const HASH = /(?:^|[#&])go=([\w-]+)/.exec(location.hash)?.[1] ?? null, BOOT = 1, CH = { 1: null, 2: null }; let C = null, want = BOOT; const live = (n) => () => C ? C.n === n : want === n;
+const HASH = /(?:^|[#&])go=([\w-]+)/.exec(location.hash)?.[1] ?? null, BOOT = HASH ? (CH2.owns(HASH) ? 2 : 1) : g.save.data.ch === 2 ? 2 : 1, CH = { 1: null, 2: null }; let C = null, want = BOOT; const live = (n) => () => C ? C.n === n : want === n;
 g.npc.load('assets/people/zib', { late: true }).catch(() => {});      // герой целиком виден только на снимке из багажника: модель едет после старта
 const me = g.npc.add({ id: 'me', tag: 'me', model: 'zib', at: [70, 0, 64], height: 1.12, radius: 0.2, auto: false, sight: 0.1, grab: false, look: ZIB }); me.show(false);
 
@@ -67,9 +67,10 @@ const grab0 = W.grab; W.grab = (p) => (DR.on || p && X.instead(p) ? true : grab0
 
 // ---------- метка ----------
 const guide = () => { const t = T.want(); if (t === 'none') return { id: null }; if (t && t !== X.main()?.id) { const H = X.HANDS[t], s = H.spot(), o = H.guide?.(); return { id: t, to: o?.to ?? s?.at ?? null, glow: o?.glow ?? (s ? [s.at] : []), ring: null }; } return X.guide(); };
+const GLASS = /^(entrance|booth|shop_|cool_|lot)/;      // контур стеклянной двери виден сквозь неё белым листом
 const t2 = () => { const t = T.want(); return t === 'none' ? 'none' : t; }; let G = { id: null };
 g.onStep((dt, now2) => { P.slow = trunk.on ? 0 : 1; go.step(dt, now2); OUT.step(dt); X.step(dt); DR.step(dt); Y.step(dt); F.step(dt); Z.tick(dt); });
-const ui = (dt, t) => { G = guide(); X.only = t2(); const hide = !!P.hide || g.hud.opened || trunk.on || F.on || !!X.hold || !!DR.on, main = X.main(); way.set(hide || T.want() === 'smash' && Y.now ? null : G.to, { glow: hide ? [] : G.glow ?? [], ring: hide ? null : G.ring ?? null }); way.close = X.now?.deed === main?.id && !!X.now; way.frame(dt, t, hide); Y.frame(dt, t); screen.frame(main ? G : { text: null }); sound.frame(t); const fl = alarm.canFlash(); if (fl !== flashOn) { flashOn = fl; face('flash', { hidden: !fl }); } }; g.onFrame(ui);
+const ui = (dt, t) => { g.view.hideTarget = GLASS.test(P.aim?.id ?? ''); G = guide(); X.only = t2(); const hide = !!P.hide || g.hud.opened || trunk.on || F.on || !!X.hold || !!DR.on, main = X.main(); way.set(hide || T.want() === 'smash' && Y.now ? null : G.to, { glow: hide ? [] : G.glow ?? [], ring: hide ? null : G.ring ?? null }); way.close = X.now?.deed === main?.id && !!X.now; way.frame(dt, t, hide); Y.frame(dt, t); screen.frame(main ? G : { text: null }); sound.frame(t); const fl = alarm.canFlash(); if (fl !== flashOn) { flashOn = fl; face('flash', { hidden: !fl }); } }; g.onFrame(ui);
 
 // ---------- хранение, возврат к делам ----------
 const keep = () => g.save.patch({ [C.key]: D.save(), ch: C.n }); for (const k of ['deed.step', 'deed.done', 'deed.seen', 'samples', 'won']) g.on(k, () => queueMicrotask(keep));
@@ -94,7 +95,7 @@ const cross = async (n, { quick = false, then = null } = {}) => {
 const near = (q) => { const s = [1.3, 1.7, 2.1].flatMap((d) => Array.from({ length: 16 }, (_, i) => { const a = i * Math.PI / 8; return [q[0] + Math.sin(a) * d, 0, q[2] + Math.cos(a) * d]; })).filter((c) => way.road.free(Math.round(c[0] / 0.2), Math.round(c[2] / 0.2)) === 2 && W.ray([c[0], 1.1, c[2]], q, { onlyStatic: true, glass: true }).clear).sort((a, b) => flat(a, q) - flat(b, q))[0] ?? [q[0], 0, q[2] + 1.5]; way.road.list?.(); P.teleport(s, Math.atan2(-(q[0] - s[0]), -(q[2] - s[2])) * 57.2958); P.pitch = Math.atan2(q[1] - 1.1, flat(q, s)); };
 const skip = () => { if (g.tutor?.active) g.tutor.skip(); Z.reset(); N.still = false; if (g.hides.now) g.hides.exit({ quiet: true }); };
 const cheats = g.cheats({
-  go: () => [...CH1.places()].map((p) => ({ ...p, done: C.D.state.done.has(p.id) })),
+  go: () => [...CH1.places(), ...CH2.places()].map((p) => ({ ...p, done: C.D.state.done.has(p.id) })),
   onGo(id) {
     const n = CH2.owns(id) ? 2 : 1, M = n === 2 ? CH2 : CH1; if (C.n !== n) { if (n === 1) { g.save.patch({ ch: 1 }); location.hash = 'skiptutor&go=' + id; location.reload(); return; } skip(); cross(2, { quick: true, then: () => this.onGo(id) }); return; }
     skip(); if (D.state.school < 2) D.state.school = 2; const to = M.SPOTS[id]; if (to) return P.teleport(to.at, to.yaw); if (id === D.final.id) D.unlock(true); id = M.real?.(id) ?? id; D.pick(id); near(X.guide().to ?? M.MIDDLE);
@@ -107,4 +108,4 @@ const title = () => { const e = Object.assign(document.createElement('div'), { c
 g.on('tutor.start', () => { if (C.n === 1) { T.begin(); title(); } }); face('flash', { hidden: true });
 await g.start(); Object.assign(g.hook, { core: D, D, alarm, cur, cross, fetch2, beam: Y, diner: X, people: N, danger: Z, trunk, screen, way, go, tutor: T, finale: F, out: OUT, say, sound, near, cheats, g, me, will: look, ui: () => { at = -1; ui(0.016, g.now); } });
 if (C.n === 1 && g.tutor?.active) { T.begin(); title(); } else if (C.n === 2) { g.tutor?.skip(); C.enter?.({ quick: !!HASH, boot: true }); }
-g.later.add('thing/saucer', () => C.F.load()); 
+g.later.add('thing/saucer', () => C.F.load()); if (C.n === 1) fetch2().catch(() => {});

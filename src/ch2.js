@@ -11,7 +11,7 @@ import { park } from './park.js';
 
 export { NAME }; export const KEY = 'deeds2', MIDDLE = [31, 1, 15], SPOTS = { station: room.START, shop: { at: [30.95, 0, 17.0], yaw: 0 }, stock: { at: [32.2, 0, 9.7], yaw: 0 }, booth: { at: [37.6, 0, 19.6], yaw: -60 }, pumps: { at: [30.2, 0, 21.6], yaw: 180 }, desert2: room.DUMP };
 const IDS = new Set([...Object.keys(SPOTS), ...DEEDS.map((d) => d.id === 'smash' ? 'shelves' : d.id), FINAL.id]); export const owns = (id) => IDS.has(id), real = (id) => (id === 'shelves' ? 'smash' : id);
-export const places = () => [['station', 'Gas station', 'Заправка'], ['shop', 'Dusty’s Mart', 'Магазин'], ['stock', 'Storage', 'Склад'], ['booth', 'Phone booth', 'Будка'], ['pumps', 'Pumps', 'Колонки'], ...[...DEEDS, FINAL].map((d) => [d.id === 'smash' ? 'shelves' : d.id, ...d.title])].map(([id, en, ru], i) => ({ id, label: { en, ru }, group: i < 5 ? 'Station' : 'Station: deeds' }));
+export const places = () => [['station', 'Gas station', 'Заправка'], ['shop', 'Dusty’s Mart', 'Магазин'], ['stock', 'Storage', 'Склад'], ['booth', 'Phone booth', 'Будка'], ['pumps', 'Pumps', 'Колонки'], ...[...DEEDS, FINAL].map((d) => [d.id === 'smash' ? 'shelves' : d.id, ...d.title])].map(([id, en, ru], i) => ({ id, label: { en, ru }, group: i < 5 ? { en: 'Station', ru: 'Заправка' } : { en: 'Station: deeds', ru: 'Заправка: дела' } }));
 /** on — глава начинается прямо с этого места; иначе едет спрятанной и не мешает дайнеру. */
 export const load = async (g, { on }) => { const Pl = await g.world.place('assets/place/station', { on, skip: on ? [] : ['col_diner_body'] }); if (!on) park(Pl, true); return Pl; };
 export async function create({ g, raw, beam, alarm, L, save, me }) {
@@ -20,6 +20,6 @@ export async function create({ g, raw, beam, alarm, L, save, me }) {
   createNoise({ g, people: N, alarm, beam, deeds: D });
   C.finish = (o) => { if (C.F) return; X.boss = o.screen.boss; X.say = o.say; C.F = createFinale2({ g, D, mart: X, people: N, cam, beam, alarm, L, ...o }); };
   /** Вошли: двери магазина настежь, вещи прошлого места не мешают, Тайлер уже снимает. */
-  C.enter = ({ boot = false } = {}) => { const Pl = raw.places.station; if (!boot) park(Pl, false); for (const id of ['shop_l', 'shop_r', 'stock']) { const d = g.W.prop(id); if (d && !d.on) g.W.use(d, true, 'world'); } N.show(true); N.leg(3); D.state.school = 2; X.enter?.(boot); };
+  C.enter = ({ boot = false, quick = false } = {}) => { if (boot && !quick) { g.player.teleport(room.START.at, room.START.yaw); g.player.pitch = room.START.pitch; } const Pl = raw.places.station; if (!boot) park(Pl, false); for (const id of ['shop_l', 'shop_r', 'stock']) { const d = g.W.prop(id); if (d && !d.on) g.W.use(d, true, 'world'); } N.show(true); N.leg(3); D.state.school = 2; X.enter?.(boot); };
   return C;
 }
