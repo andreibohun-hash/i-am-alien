@@ -57,7 +57,7 @@ export function createWorld({ RAPIER, bus, player: pl = {}, pal = null }) {
   const g = pl.gravity ?? 9.8, R = new RAPIER.World({ x: 0, y: -g, z: 0 }), eq = new RAPIER.EventQueue(true), Ray = RAPIER.Ray, CD = RAPIER.ColliderDesc, BD = RAPIER.RigidBodyDesc;
   R.timestep = FEEL.STEP;
   const names = new Map(), byCol = new Map(), models = new Map(), timers = [];
-  let auto = 0, mute = true;
+  let auto = 0, mute = true, built = false;      // built — поставили новое неподвижное: дороги людей пересчитаются, как только его увидит мир
   const W = { R, t: 0, dt: FEEL.STEP, statics: [], props: [], npcs: [], zones: [], lib: new Map(), spots: new Map(), mute: (v) => { mute = v; } };
   const uid = (tag, list) => { const base = tag ?? 'obj', n = (names.get(base) ?? 0) + 1; names.set(base, n); const id = n === 1 ? base : `${base}-${n}`; return list.some((o) => o.id === id) ? uid(tag, list) : id; };      // ball, ball-2, ball-3: порядок создания — и есть имя, id не меняется никогда
   const emit = (kind, d) => { if (!mute) return bus.emit(kind, { t: W.t, ...d }); };
@@ -70,6 +70,7 @@ export function createWorld({ RAPIER, bus, player: pl = {}, pal = null }) {
   // ---------- неподвижное ----------
   const colDesc = (s) => s.t === 'mesh' ? CD.trimesh(s.pts, s.idx) : s.t === 'ball' ? CD.ball(s.r) : s.t === 'box' ? CD.cuboid(...s.h) : s.t === 'cyl' ? CD.cylinder(s.h, s.r) : CD.convexHull(s.pts) ?? CD.cuboid(...s.h);
   function fixed(o, shape, q, p, clear) {      // коллайдер неподвижной вещи: p, q — место модели; clear — прозрачная для взгляда
+    built = true;
     const m = MATS[o.mat ?? 'wood'], off = shape.t === 'hull' || shape.t === 'mesh' ? [0, 0, 0] : qRot(q, shape.c);
     const c = R.createCollider(colDesc(shape).setTranslation(...add(p, off)).setRotation(QV(q)).setFriction(o.friction ?? 0.8)
       .setRestitution(o.bounce ? 0.95 : m.re * 0.6).setCollisionGroups(clear ? GR.glass : GR.static));
@@ -586,6 +587,11 @@ export function createWorld({ RAPIER, bus, player: pl = {}, pal = null }) {
     return best?.q ?? [...to];
   };
   W.stop = (n) => { n.goal = n.path = n.turnTo = n.away = null; n.wait = 0; };
+  /** Пол под идущим. Вверх — только на ступень (не выше 0,42 м) и туда, где можно выпрямиться: зашёл в толщу шкафа или под полку — идёт по прежнему полу, а не едет вверх. Пол, на котором его поставила игра, может быть выше: с места поднимется на 0,7 м. */
+  function footing(n) {
+    const y = nav.floor(n.pos), on = W.t - (n.footAt ?? -9) < W.dt * 1.5 && Math.abs(n.pos[1] - n.foot) < 0.6, base = on ? n.foot : n.pos[1]; n.footAt = W.t; n.foot = base; if (y === null) return null;
+    n.sunk = y - base > (on || n.sunk ? 0.42 : 0.68) || y - base > 0.12 && nav.low(n.pos, y); if (!n.sunk) n.foot = y; return n.foot;
+  }
   function stepNpc(n, dt) {
     if (n.state === 'sack') { n.pos = [...P.pos]; n.prev = [...n.pos]; return; }      // едет в мешке
     n.prev = [...n.pos]; n.prevYaw = n.yaw; const was = n.pos;
@@ -618,7 +624,7 @@ export function createWorld({ RAPIER, bus, player: pl = {}, pal = null }) {
           let go = mul(step, Math.min(L, n.vel * dt));
           for (const m of W.npcs) if (m !== n && m.state === 'up') { const s = flat(n.pos, m.pos), need = n.radius + m.radius + 0.05; if (s < need && s > 0.01) go = add(go, mul([n.pos[0] - m.pos[0], 0, n.pos[2] - m.pos[2]], (need - s) / s * 0.2)); }
           { const d0 = flat(n.pos, P.pos); n.pos = add(n.pos, go); const d1 = flat(n.pos, P.pos), m = Math.min(d0, R0); if (d1 < m && d1 > 0.01 && Math.abs(n.pos[1] - P.pos[1]) < 1.2 && !n.pass && !apart(n)) { const k = m / d1; n.pos = [P.pos[0] + (n.pos[0] - P.pos[0]) * k, n.pos[1], P.pos[2] + (n.pos[2] - P.pos[2]) * k]; } }
-          const y = nav.floor(n.pos); if (y !== null) n.pos[1] = lerp(n.pos[1], y, ease(dt, 0.06));
+          const y = footing(n); if (y !== null) n.pos[1] = lerp(n.pos[1], y, ease(dt, 0.06));
           for (const s of W.props) if (s.spec.slip && n.spec.slips !== false && s.state === 'free' && !(n.slid === s && W.t - n.slidAt < 8) && flat(s.pos, n.pos) < n.radius + 0.12 && Math.abs(s.pos[1] - n.pos[1]) < 0.3) { const ride = n.auto || n.spec.slips; if (!ride) knock(s, [Math.sin(n.yaw), 0.4, Math.cos(n.yaw)], 3, s.by, center(s)); hitNpc(n, { with: s.tag, id: s.id, tag: s.tag, by: s.by ?? 'world', speed: 9, force: 99, dir: [-Math.sin(n.yaw), 0, -Math.cos(n.yaw)], pos: [...n.pos], slip: true }); if (ride) W.slip(n, { by: s.by ?? 'world', prop: s }); break; }
           }
         }
@@ -793,7 +799,7 @@ export function createWorld({ RAPIER, bus, player: pl = {}, pal = null }) {
       if (p.ghostUntil && W.t > p.ghostUntil) { p.ghostUntil = 0; p.col.setCollisionGroups(GR.prop); }
       if (!asleep(p)) p.v = A(p.body.linvel());
     }
-    R.step(eq);
+    R.step(eq); if (built) { built = false; nav.forget(); for (const n of W.npcs) n.path = null; }
     hits.length = 0; eq.drainCollisionEvents((a, b, on) => { if (on) hits.push([byCol.get(a), byCol.get(b), a, b]); });
     for (const [a, b, ca, cb] of hits) if (a && b) { if (a.prop) touch(a.prop, b, ca, cb); if (b.prop) touch(b.prop, a, cb, ca); }
     for (const p of W.props) {

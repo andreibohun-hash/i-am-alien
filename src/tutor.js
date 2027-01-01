@@ -11,7 +11,7 @@ export function createTutorial({ g, D, diner: X, alarm, people: N, danger: Z, be
     { id: 'watch', do: 'none', when: () => T.over, wait: 0.2, early: true },
     { id: 'out', text: { en: 'Get out', ru: 'Вылезай' }, at: 'btn:grab', when: () => !P.hide, need: () => T.over, wait: 0.3, early: true },
     { id: 'mug', text: { en: 'Steal Earl’s coffee', ru: 'Стащи кофе Эрла' }, at: () => X.guide().to, when: () => D.count('mug') > 0, need: () => !alarm.busy() && !P.hide, wait: 0.3 },
-  ], { onDone: () => { root.classList.remove('lesson', 'yank'); N.still = false; Z.lessonFind = null; if (D.state.school < 2) D.state.school = 2; g.after(1.6, () => { screen.open(8); screen.boss(L(['Good, Zib! Fill the tray. Bring me EVERYTHING.', 'Хорошо, Зиб! Набей тарелку. Тащи ВСЁ.'])); }); } });
+  ], { onDone: () => { root.classList.remove('lesson', 'yank'); N.still = false; Z.lessonFind = null; if (D.state.school < 2) D.state.school = 2; if (D.book.n !== 1) return; g.after(1.6, () => { screen.open(8); screen.boss(L(['Good, Zib! Fill the tray. Bring me EVERYTHING.', 'Хорошо, Зиб! Набей тарелку. Тащи ВСЁ.'])); }); } });
   g.onStep(() => { const a = on(); root.classList.toggle('lesson', a); root.classList.toggle('yank', a && g.tutor.step?.id === 'yank' && !T.yanked); });
   /** Чем занята метка в уроке. */
   T.want = () => { const id = g.tutor?.step?.id; return !on() ? null : id === 'yank' ? 'smash' : id === 'mug' ? 'mug' : 'none'; }; T.fresh = fresh; T.begin = () => { N.still = true; D.pick('mug'); }; return T;

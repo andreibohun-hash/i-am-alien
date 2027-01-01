@@ -4,6 +4,7 @@ const CELL = 0.3, MAX = 7000;
 export function createNav({ R, RAPIER, group }) {
   const cache = new Map(), Q = { x: 0, y: 0, z: 0, w: 1 }, down = { x: 0, y: -1, z: 0 }, shapes = new Map();
   const floor = (p, up = 0.7) => { const h = R.castRay(new RAPIER.Ray({ x: p[0], y: p[1] + up, z: p[2] }, down), up + 1.6, true, undefined, group); return h ? p[1] + up - h.timeOfImpact : null; };
+  const low = (p, y) => R.castRay(new RAPIER.Ray({ x: p[0], y: y + 0.05, z: p[2] }, { x: 0, y: 1, z: 0 }), 1, true, undefined, group) !== null;      // над этим местом не выпрямиться: полка, толща вещи
   const shapeOf = (r) => { if (!shapes.has(r)) shapes.set(r, new RAPIER.Capsule(0.35, r + 0.04)); return shapes.get(r); };
   const stands = (x, f, z, r, up) => R.intersectionWithShape({ x, y: f + 0.35 + r + up, z }, Q, shapeOf(r), undefined, group) === null;
   /** Крутая лестница: ступени впереди задевают ноги. Две ступени подряд в одну сторону — это она, а не лавка. */
@@ -47,5 +48,5 @@ export function createNav({ R, RAPIER, group }) {
     while (i < line.length - 1) { let j = line.length - 1; while (j > i + 1 && !clear(line[i], line[j], r)) j--; out.push(line[j]); i = j; }
     return out.length ? out : [[...b]];
   }
-  return { path, clear, floor, forget: () => cache.clear() };
+  return { path, clear, floor, low, forget: () => cache.clear() };
 }

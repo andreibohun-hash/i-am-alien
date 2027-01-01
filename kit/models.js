@@ -5,17 +5,19 @@ import { qMul } from './math.js';
 import { pieces, SHADE } from './shade.js';
 import { planPile, createPile } from './pile.js';
 import { lateAttr } from './thrift.js';
+import { createPress, PRESS } from './press.js';
 
 const WRAP = { 33071: 'ClampToEdgeWrapping', 33648: 'MirroredRepeatWrapping', 10497: 'RepeatWrapping' };
 
 /** Список имён, где * — что угодно → проверка. */
 const maskOf = (list) => { if (!list) return null; const set = new Set(list.filter((x) => !x.includes('*'))), re = list.filter((x) => x.includes('*')).map((x) => new RegExp('^' + x.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$')); return (n) => set.has(n) || re.some((r) => r.test(n)); };
 const srcOf = (o) => o.extensions?.EXT_texture_webp?.source ?? o.source;
-export function createModels({ view, light, renderer, theme }) {
-  const many = !!renderer.extensions.get('WEBGL_multi_draw'), packs = new Map(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy()), M = { packs, piles: true };
-  const RAW = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }, bitmap = async (blob) => { try { return await createImageBitmap(blob, RAW); } catch { return await createImageBitmap(blob); } };
-  const file = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`Нет файла ${url} (${r.status})`); return bitmap(await r.blob()); };
-  const texOf = (img, color, channel = 0) => { const t = new THREE.Texture(img); t.flipY = false; t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = aniso; t.channel = channel; t.needsUpdate = true; return t; };
+/** small — телефон: если видеокарта не умеет сжатые картинки, крупные берём вдвое меньше. */
+export function createModels({ view, light, renderer, theme, small = false }) {
+  const many = !!renderer.extensions.get('WEBGL_multi_draw'), packs = new Map(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy()), press = createPress(renderer), M = { packs, piles: true, press };
+  const RAW = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }, full = new WeakMap(), sizeOf = (im) => full.get(im) ?? [im.width, im.height], bitmap = async (blob) => { let im; try { im = await createImageBitmap(blob, RAW); } catch { im = await createImageBitmap(blob); } const { width: w, height: h } = im; if (small && !press.on && Math.max(w, h) >= 1024) try { const q = await createImageBitmap(im, { ...RAW, resizeWidth: w >> 1, resizeHeight: h >> 1, resizeQuality: 'medium' }); im.close(); im = q; } catch { /* не умеет уменьшать — оставим как есть */ } full.set(im, [w, h]); return im; };
+  const fetched = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`Нет файла ${url} (${r.status})`); return r.blob(); }, file = async (url) => bitmap(await fetched(url));
+  const texOf = (img, color, channel = 0) => { const t = new THREE.Texture(img); t.flipY = false; t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = aniso; t.channel = channel; t.needsUpdate = true; t.userData.size = [img.width, img.height]; return t; };
   /* Раскодированная картинка нужна только до видеокарты, а весит вчетверо больше точек: дом с улицей — 800 МБ мимо кучи JS, из-за таких телефон и закрывает вкладку. Поэтому: ушла на видеокарту, все её материалы собраны — закрыта. */
   const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }), shut = new WeakSet(), close = (im) => { if (typeof ImageBitmap === 'undefined' || !(im instanceof ImageBitmap) || shut.has(im)) return 0; const n = im.width * im.height * 4; shut.add(im); im.close(); return n; }, road = new Map(), sent = (t) => renderer.properties.get(t).__version === t.version && !road.has(t);      // road — ещё в пути: едет на видеокарту полосами
   const keyOf = (ref, color) => JSON.stringify([ref.index, color, ref.texCoord ?? 0, ref.extensions?.KHR_texture_transform]);
@@ -27,19 +29,19 @@ export function createModels({ view, light, renderer, theme }) {
   M.open = () => { let n = 0; const all = new Set([...packs.values()].flatMap((P) => [...P.imgs, ...[...P.texs.values()].map((t) => t.image)])); for (const im of all) if (im && !shut.has(im)) n += im.width * im.height * 4; return n; };      // сколько байт раскодированных картинок моделей ещё держим
   /** Раскодировать картинки заранее: потом материалы собираются сразу, без догрузки на глазах. */
   M.load = async (glb, base = '', place = null) => {
-    if (packs.has(glb)) return packs.get(glb); const P = { glb, place, imgs: [], mats: new Map(), geos: new Map(), late: new Map(), texs: new Map(), means: new Map(), far: new Set(), base, glows: [] }; packs.set(glb, P);
+    if (packs.has(glb)) return packs.get(glb); const P = { glb, place, imgs: [], mats: new Map(), geos: new Map(), late: new Map(), texs: new Map(), means: new Map(), far: new Set(), base, glows: [], blobs: [] }; packs.set(glb, P); await press.ready;
     const wait = new Set(glb.parts.filter((p) => !p.fed).flatMap((p) => p.images)); await Promise.all((glb.json.images ?? []).map((_, i) => wait.has(i) ? null : decode(P, i))); for (const p of glb.parts) if (p.fed) p.ready = true;
-    if (place && M.piles) { const plan = planPile(glb, (i) => P.imgs[i] ? [P.imgs[i].width, P.imgs[i].height] : glb.json.images[i].extras?.size ?? null); if (plan) { P.pile = createPile({ renderer, glb, plan, image: (i) => P.imgs[i], aniso }); await P.pile.fill(); M.spare(P); } } return P;
+    if (place && M.piles) { const thin = small && !press.on, plan = planPile(glb, (i) => P.imgs[i] ? sizeOf(P.imgs[i]) : glb.json.images[i].extras?.size ?? null); if (plan) { if (thin) for (const k of ['col', 'nor', 'orm']) plan[k] = Math.max(1, plan[k] >> 1); P.pile = createPile({ renderer, glb, plan, image: (i) => P.imgs[i], aniso, press }); await P.pile.fill(); M.spare(P); } } return P;
   };
-  const decode = async (P, i) => { const o = P.glb.image(i); P.imgs[i] = await (o.bytes ? bitmap(new Blob([o.bytes], { type: o.mime })) : file(P.base + o.uri)); };
+  const decode = async (P, i) => { const o = P.glb.image(i), b = o.bytes ? new Blob([o.bytes], { type: o.mime }) : await fetched(P.base + o.uri); P.imgs[i] = await bitmap(b); if (P.place) P.blobs[i] = b; };      // blobs — сжатый файл картинки места: из него она вернётся, когда место снова покажут
   /** Раскодированная картинка по ссылке материала: { index }. */
   M.imageOf = (glb, ref) => packs.get(glb).imgs[srcOf(glb.textures[ref.index])];
   /** Приехала часть места: её картинки раскодированы — вещи и стены из неё уже можно рисовать. */
   M.feed = async (glb, part) => { const P = packs.get(glb); await Promise.all(part.images.filter((i) => !P.imgs[i]).map((i) => decode(P, i))); await P.pile?.fill(() => new Promise((ok) => setTimeout(ok, 6))); part.ready = true; };
   function texture(P, ref, color) {
     if (!ref) return null; const tr = ref.extensions?.KHR_texture_transform, key = keyOf(ref, color); let t = P.texs.get(key); if (t) return t;
-    const o = P.glb.textures[ref.index], s = P.glb.samplers[o.sampler] ?? {}, src = srcOf(o); if (shut.has(P.imgs[src])) { console.warn(`${P.glb.name}: картинка ${src} уже отпущена — вместо неё средний цвет`); const c = mean(P, src), d = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }), x = d.getContext('2d'); x.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; x.fillRect(0, 0, 1, 1); P.imgs[src] = d; } t = texOf(P.imgs[src], color, tr?.texCoord ?? ref.texCoord ?? 0); t.wrapS = THREE[WRAP[s.wrapS ?? 10497]]; t.wrapT = THREE[WRAP[s.wrapT ?? 10497]];
-    if (tr) { if (tr.offset) t.offset.fromArray(tr.offset); if (tr.scale) t.repeat.fromArray(tr.scale); if (tr.rotation) t.rotation = tr.rotation; } P.texs.set(key, t); return t;
+    const o = P.glb.textures[ref.index], s = P.glb.samplers[o.sampler] ?? {}, src = srcOf(o), wraps = [s.wrapS ?? 10497, s.wrapT ?? 10497].map((w) => THREE[WRAP[w]]), same = twins.get(P.imgs[src])?.get([color, ...wraps].join()); if (!same && shut.has(P.imgs[src])) { console.warn(`${P.glb.name}: картинка ${src} уже отпущена — вместо неё средний цвет`); const c = mean(P, src), d = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }), x = d.getContext('2d'); x.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; x.fillRect(0, 0, 1, 1); P.imgs[src] = d; } t = texOf(P.imgs[src], color, tr?.texCoord ?? ref.texCoord ?? 0); [t.wrapS, t.wrapT] = wraps; t.userData.blob = P.blobs[src] ?? null; t.userData.solid = !color || (usersOf(P).get(src) ?? []).every((u) => (P.glb.materials[u.mat].alphaMode ?? 'OPAQUE') === 'OPAQUE');
+    if (tr) { if (tr.offset) t.offset.fromArray(tr.offset); if (tr.scale) t.repeat.fromArray(tr.scale); if (tr.rotation) t.rotation = tr.rotation; } if (same) adopt(t, same); P.texs.set(key, t); return t;
   }
   /** Материал glTF → three. kind: 'dyn' — свет из проб, 'static' — карта освещения lm, 'far' — задник, светит сам. */
   M.material = (glb, i, kind = 'dyn', { lm = null, colors = false, skin = false, room = null, layer = null, tweak } = {}) => {
@@ -92,14 +94,36 @@ export function createModels({ view, light, renderer, theme }) {
   /** Картинку — на видеокарту. rest — посреди игры: большую полосами, по кадру на каждую; мелкие уровни — в конце, одним разом. */
   const STRIP = 1 << 20;
   M.send = async (t, rest = null) => { if (road.has(t)) await road.get(t); else { const job = push(t, rest); road.set(t, job); try { await job; } finally { road.delete(t); } } if (t.userData.once && sent(t)) close(t.image); };      // once — картинка ни для чего больше не нужна
-  const push = async (t, rest) => {
+  const push = async (t, rest) => { if (held.has(t)) return; const e = twins.get(t.image)?.get(kindOf(t)); if (e) return adopt(t, e); await upload(t, rest); if (press.on && t.userData.solid && Math.max(...t.userData.size ?? [0]) > PRESS.LEAST) await squeeze(t, rest); };
+  const upload = async (t, rest) => {
     if (renderer.properties.get(t).__version === t.version) return; const im = t.image, w = im?.width, h = im?.height; if (!rest || typeof ImageBitmap === 'undefined' || !(im instanceof ImageBitmap) || w * h <= STRIP) { renderer.initTexture(t); return rest?.(); }
     const rows = Math.max(64, STRIP / w | 0), mips = t.generateMipmaps; t.source.dataReady = false; renderer.initTexture(t); t.source.dataReady = true;
     try { for (let y = 0; y < h; y += rows) { const b = await createImageBitmap(im, 0, y, w, Math.min(rows, h - y), RAW), s = new THREE.Texture(b); t.generateMipmaps = mips && y + rows >= h; renderer.copyTextureToTexture(s, t, null, new THREE.Vector2(0, y)); b.close(); await rest(); } }
     catch { t.generateMipmaps = mips; t.needsUpdate = true; renderer.initTexture(t); } t.generateMipmaps = mips;
   };
+  /* Сжатое (press.js). Запись: o — картинка на видеокарте, half — она вдвое меньше целой (место спрятано), blob — файл, из которого целую можно вернуть, users — текстуры three, которые её показывают: одна картинка с разным сдвигом развёртки — одна запись. */
+  const held = new WeakMap(), twins = new WeakMap(), kindOf = (t) => [t.colorSpace === THREE.SRGBColorSpace, t.wrapS, t.wrapT].join(), show = (e) => { for (const t of e.users) Object.assign(renderer.properties.get(t), { __webglTexture: e.o.x, __version: t.version }); }, swap = (e, o, half) => { const was = e.o; Object.assign(e, { o, half }); show(e); press.drop(was); };
+  const adopt = (t, e) => { t.dispose(); e.users.add(t); held.set(t, e); show(e); };
+  const squeeze = async (t, rest) => { const [w, h] = t.userData.size, o = await press.into(t, { o: press.empty(t, w, h, t.generateMipmaps ? press.levels(w, h) : 1) }, rest), e = { o, w, h, half: false, blob: t.userData.blob ?? null, users: new Set(), busy: null }; if (t.image) { let m = twins.get(t.image); if (!m) twins.set(t.image, m = new Map()); m.set(kindOf(t), e); } adopt(t, e); };
+  const work = (e, fn) => e.busy ??= fn().catch((x) => console.error('Картинка места:', x)).finally(() => { e.busy = null; });
+  /** Вдвое меньше: первый уровень становится нулевым, копию делает сама видеокарта. */
+  const shrink = (e, rest) => work(e, async () => { const t = [...e.users][0], o = await press.into(t, { o: press.empty(t, e.o.w >> 1, e.o.h >> 1, e.o.levels - 1), from: 1 }, rest); swap(e, o, true); });
+  /** Обратно целой — из файла. Раскодировать можно и две разом, а на видеокарте несжатая лежит одна. room — подождать, пока освободится место. */
+  let solo = Promise.resolve(); const regrow = (e, rest, room) => work(e, async () => { const im = await bitmap(e.blob), was = solo; let free; solo = new Promise((ok) => { free = ok; }); await was; try { await room?.(); const u = [...e.users][0], raw = new THREE.Texture(im); for (const k of ['flipY', 'colorSpace', 'anisotropy', 'wrapS', 'wrapT', 'generateMipmaps', 'minFilter', 'magFilter']) raw[k] = u[k]; raw.needsUpdate = true; await upload(raw, rest); im.close(); const o = await press.into(raw, { o: press.empty(raw, e.w, e.h, press.levels(e.w, e.h)) }, rest); raw.dispose(); swap(e, o, false); } finally { free(); } });
+  /** Картинки места, которые умеют уменьшаться: сжатые, крупные, файл при себе. */
+  const shelf = (P) => [...new Set([...P.pack.texs.values(), ...P.maps.filter((m) => m.tex).flatMap((m) => [m.tex, ...(m.adds?.tex ?? [])])].map((t) => held.get(t)).filter((e) => e?.blob && e.o.levels > 1 && Math.max(e.w, e.h) >= PRESS.HALF))];
+  /** Какие записи нужны этим материалам: вещь из спрятанного дома в руках у игрока остаётся чёткой. */
+  M.needs = (mats) => { const out = new Set(); for (const m of mats) for (const v of Object.values(m)) if (v?.isTexture && held.has(v)) out.add(held.get(v)); return out; };
+  /** Место спрятано, а видеопамяти мало: крупные картинки — вдвое меньше, кроме тех, что в keep. rest — по куску за кадр. → сколько байт отпущено */
+  M.doze = async (P, keep = new Set(), rest = null) => { const was = press.bytes; for (const e of shelf(P)) if (!e.half && !e.busy && !keep.has(e)) await shrink(e, rest); return was - press.bytes; };
+  /** Вернуть полный размер всему месту или только тем, что в only. → Promise */
+  M.wake = async (P, { rest = null, only = null, room = null } = {}) => { const list = shelf(P).filter((e) => (e.half || e.busy) && (!only || only.has(e))).sort((a, b) => a.w * a.h - b.w * b.h); let i = 0; const hand = async () => { while (i < list.length) { const e = list[i++]; await e.busy; if (e.half) await regrow(e, rest, room); } }; await Promise.all([hand(), hand()]); return list.length; };
+  /** Есть ли у места уменьшенные картинки. */
+  M.asleep = (P) => shelf(P).some((e) => e.half);
   /** Картинки места — на видеокарту заранее, чтобы первый кадр в нём не споткнулся. */
   M.upload = async (P, rest) => { const all = new Set([...P.pack.texs.values(), ...P.maps.filter((m) => m.tex).flatMap((m) => [m.tex, ...(m.adds?.tex ?? [])])]); for (const t of all) await M.send(t, rest); M.spare(P.pack); return all.size; };
+  /** До первого кадра: отправить и сжать всё собранное разом, без пауз — под экраном загрузки рывка не видно. */
+  M.stow = async (places) => { let at = performance.now(); const all = new Set([...[...packs.values()].flatMap((P) => [...P.texs.values()]), ...places.flatMap((P) => P.maps.filter((m) => m.tex).flatMap((m) => [m.tex, ...(m.adds?.tex ?? [])]))]); for (const t of all) { await M.send(t); if (performance.now() - at > 60) { await new Promise((ok) => setTimeout(ok)); at = performance.now(); } } for (const P of packs.values()) M.spare(P); };
   /** Отпустить байты файла: glb и meshes — место, чьи стены собраны; без них — картинки всех остальных моделей. Сетки вещей остаются сжатыми. */
   M.free = (glb = null, meshes = []) => { for (const P of glb ? [packs.get(glb)] : packs.values()) P?.glb.free(meshes, (i) => !P.imgs[i], !!glb); };
   M.news = () => { let n = packs.size; for (const P of packs.values()) n += P.texs.size + P.late.size; return n; };
@@ -109,7 +133,8 @@ export function createModels({ view, light, renderer, theme }) {
   // ---------- место целиком ----------
   M.place = async (P, { see, rest = null } = {}) => {
     const { glb, json, url } = P.data, pl = P.lit = light.place(P.name, P.lord?.lit ?? null), pack = await M.load(glb, url, P.name), root = new THREE.Group(); root.name = 'place:' + P.name;
-    const maps = (json.lightmaps ?? []).map((l) => ({ ...l, tex: null, adds: null, job: null, has: maskOf(l.nodes) })), loadMap = (l) => l.job ??= (async () => { const tex = texOf(await file(url + l.file), false, 1); tex.userData.once = true; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.anisotropy = 4; const adds = l.add?.length ? { tex: await Promise.all(l.add.slice(0, 2).map(async (a) => { const t = texOf(await file(url + a.file), false, 1); t.userData.once = true; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; return t; })), cols: l.add.slice(0, 2).flatMap((a) => [0, 1, 2].map(() => new THREE.Vector3())), who: l.add.slice(0, 2).flatMap((a) => [0, 1, 2].map((i) => a.layers[i] ? { layer: a.layers[i], range: [a.range].flat()[i] ?? 1 } : null)) } : null; Object.assign(l, { tex, adds }); })();
+    const sheet = async (name) => { const b = await fetched(url + name), t = texOf(await bitmap(b), false, 1); t.userData.blob = b; t.userData.solid = true; return t; };
+    const maps = (json.lightmaps ?? []).map((l) => ({ ...l, tex: null, adds: null, job: null, has: maskOf(l.nodes) })), loadMap = (l) => l.job ??= (async () => { const tex = await sheet(l.file); tex.userData.once = true; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.anisotropy = 4; const adds = l.add?.length ? { tex: await Promise.all(l.add.slice(0, 2).map(async (a) => { const t = await sheet(a.file); t.userData.once = true; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; return t; })), cols: l.add.slice(0, 2).flatMap((a) => [0, 1, 2].map(() => new THREE.Vector3())), who: l.add.slice(0, 2).flatMap((a) => [0, 1, 2].map((i) => a.layers[i] ? { layer: a.layers[i], range: [a.range].flat()[i] ?? 1 } : null)) } : null; Object.assign(l, { tex, adds }); })();
     const lmOf = (n) => n.extras.lm !== undefined ? maps[n.extras.lm] : maps.find((l) => l.has?.(n.name)) ?? maps[+(/_lm(\d+)/.exec(n.name)?.[1] ?? 0)] ?? null;
     // комната узла: static_<комната>_…, extras.room или та, где его середина; static_ext_… — улица
     const list = P.reflect.map((r, i) => ({ id: r.id ?? 'room' + i, ...r })), mid = [0, 1, 2].map((k) => (P.min[k] + P.max[k]) / 2); if (!list.length) list.push(P.probes.length && P.max[1] - P.min[1] > 5 ? { id: 'open', at: openAt(P) } : { id: 'room', at: [mid[0], P.min[1] + 1.5, mid[2]], min: P.min, max: P.max });

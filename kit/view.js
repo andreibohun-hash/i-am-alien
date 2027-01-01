@@ -25,6 +25,7 @@ export const LOOK = {
   OUTLINE: 3.2,                    // px: белый контур цели
   MODELS: 240,                     // столько разных моделей держим готовыми; сверх этого снятый предмет забывается
   BLOBS: 600,                      // теней-пятен сразу
+  TEX: 300, NAP: 4,                // МБ сжатых картинок на видеокарте: больше — спрятанные места переходят на половинные; с: не раньше, чем через столько после ухода
 };
 const TINT = [0.36, 0.33, 0.52];      // цвет тени в углах: тёплого чёрного нет, уходит в фиолетовый
 
@@ -52,14 +53,14 @@ export function toGeometry(M) {
 
 /** Телефон отобрал видеокарту (вкладка долго была в фоне): картинки и сетки оттуда уже не вернуть — страница поднимается заново, игра — с сохранения. Спрятанная вкладка ждёт, пока на неё посмотрят; два раза подряд за минуту не перезагружаемся. */
 const revive = (e) => { e.preventDefault(); const go = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', go); let was = 0; try { was = +sessionStorage.getItem('iam-revive') || 0; sessionStorage.setItem('iam-revive', Date.now()); } catch { /* приватный режим */ } if (Date.now() - was > 60000) location.reload(); }; document.addEventListener('visibilitychange', go); setTimeout(go, 300); };
-export function createView({ canvas, W, theme, dev, quality = {} }) {
+export function createView({ canvas, W, theme, dev, quality = {}, small = false }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: false, powerPreference: 'high-performance' }), stage = createStage({ renderer, palette: theme.palette, grade: { exposure: theme.exposure ?? 1, ...theme.grade } });
   watchUploads(renderer); canvas.addEventListener('webglcontextlost', revive);
   renderer.shadowMap.enabled = true; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.type = THREE.PCFShadowMap;
   const scene = new THREE.Scene(), front = new THREE.Scene(), camera = new THREE.PerspectiveCamera(LOOK.FOV, 1, LOOK.NEAR, LOOK.FAR), P = W.player;
   scene.add(camera);
   const light = createLight({ renderer, scene, front }), MAT = light.teach(plastic()), GLASS = light.teach(plastic({ glass: true })), pal = theme.palette;
-  const C = (c) => new THREE.Color(...rgb(c, pal)), models = createModels({ view: { scene }, light, renderer, theme });
+  const C = (c) => new THREE.Color(...rgb(c, pal)), models = createModels({ view: { scene }, light, renderer, theme, small });
 
   // ---------- свет и небо ----------
   const L = { hemi: { sky: '#ffffff', ground: '#efe2f4', power: 2.6 }, sun: { color: '#fff1d6', power: 1.8, dir: [-0.5, 1, 0.65] }, ...theme.light };
@@ -261,9 +262,27 @@ export function createView({ canvas, W, theme, dev, quality = {} }) {
       const all = new Set([...batches.list, ...list.flatMap((P) => [...P.root.children, ...P.shades]), shade.mesh]); scene.traverse((o) => { if (o.isSkinnedMesh) all.add(o); }); for (const e of all) if (e?.geometry && keeps.some((re) => [e, ...e.children].some((m) => re.test(m.name)))) stay(e.geometry); else if (e?.geometry && shed(e.geometry, batches.list.includes(e) || e === shade.mesh || e.name === 'тень места')) await rest();
       if (++calm > 1) { done = at; calm = 0; }      // прошли дважды — больше нечего, пока что-нибудь не появится
     } finally { busy = false; thriftAt = performance.now(); } };
+  /* Видеопамять. Пока сжатые картинки всех мест укладываются в TEX, лежат все: вернуться в место ничего не стоит. Не укладываются — место, спрятанное дольше всех (не меньше NAP секунд), переходит на половинные; показать его можно сразу, резкость вернётся следом.
+     Что из спрятанного дома сейчас на виду (вещь в руках, на улице), остаётся целым. */
+  const gone = new Map(); let napAt = 0, napping = false; view.texLimit = LOOK.TEX;
+  const usedOf = (P) => { const mats = new Set(), glb = P.data.glb, take = (e) => { if (e.isMesh && !e.isBatchedMesh) for (const m of [e.material].flat()) if (m?.userData.place === P.name) mats.add(m); }; for (const [p, m] of meshes) if (p.model.glb === glb && p.state !== 'broken' && p.state !== 'gone' && (!p.place || places.get(p.place)?.on)) m.traverse(take); for (const o of scene.children) if (o !== P.root && !o.isBatchedMesh) o.traverseVisible(take); return models.needs(mats); };
+  const over = () => models.press.bytes > view.texLimit * 1048576, nap = async (wait = LOOK.NAP) => {
+    if (napping) return; napping = true; const rest = () => new Promise((ok) => setTimeout(ok, 6)), now = performance.now(), busy = (P) => !P.shot || !P.whole || P.filling || P.waking || shots.job?.P === P || shots.queue.some((q) => q.P === P); try {
+      for (const P of places.values()) { if (P.on || busy(P)) gone.delete(P.name); else if (!gone.has(P.name)) gone.set(P.name, now); if (!P.waking && models.asleep(P) && (P.on || usedOf(P).size)) view.wake(P.name, P.on ? null : usedOf(P)); }
+      const old = [...gone].filter(([, t]) => now - t >= wait * 1000).sort((a, b) => a[1] - b[1]); for (const [id] of old) { if (!over()) break; const P = places.get(id); if (P && !P.on) await models.doze(P, usedOf(P), rest); }
+    } finally { napping = false; napAt = performance.now(); } };
+  /** Вернуть местам полный размер картинок заранее: g.view.wake('house') — пока дверь ещё закрыта. Переход (g.travel) зовёт сам. names — имя или список; пристройки — вместе с хозяином; only — только эти записи. Мест много и бюджет полон — сперва уменьшится то, откуда ушли. → Promise */
+  view.wake = async (names, only = null) => {
+    const ids = [names].flat(), list = [...places.values()].filter((P) => P.lit && (ids.includes(P.name) || !only && P.lord && ids.includes(P.lord.name)) && models.asleep(P)), rest = async () => { if (stage.fade < 1) await new Promise((ok) => setTimeout(ok, 6)); }, room = async () => { for (let i = 0; i < 15 && over(); i++) { await nap(0); if (!over() || !stage.fade) break; await new Promise((ok) => setTimeout(ok, 80)); } };
+    for (const P of list) { P.waking = (P.waking ?? 0) + 1; gone.delete(P.name); } try { for (const P of list) await models.wake(P, { rest, only, room }); } finally { for (const P of list) P.waking--; }
+  };
+  /** Есть ли у этих мест уменьшенные картинки. */
+  view.dozing = (names) => [...places.values()].some((P) => (names.includes(P.name) || P.lord && names.includes(P.lord.name)) && P.lit && models.asleep(P));
+  /** Всё, что собрано до старта, — на видеокарту и сжать, пока идёт загрузка: иначе первый кадр отправит туда несжатое разом. */
+  view.stow = () => models.stow([...places.values()]);
   view.ebbs = ebbs; view.tools = simplifier();      // упроститель нужен раньше первой пачки вещей
   /** Снять отражения места, пока игрок его не видит: в два прохода — во втором металл отражает уже освещённую комнату. */
-  const reflectAll = async (P) => { for (let k = 0; k < 2; k++) for (const r of [...P.lit.rooms.values()]) await shots.ask(r, P); };
+  const reflectAll = async (P) => { for (let k = 0; k < 2; k++) for (const r of [...P.lit.rooms.values()]) await shots.ask(r, P); P.shot = true; };
   /** Прогреть то, чего ещё нет в сцене: картинки — на видеокарту по одной, программы собраны — тогда первый кадр с ним не споткнётся. */
   view.warmUp = async (o, rest = () => new Promise((ok) => setTimeout(ok, 6))) => { const tex = new Set(); o.traverse((e) => { for (const m of [e.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) tex.add(v); }); for (const t of tex) await models.send(t, rest); renderer.compile(o, camera, scene); const from = performance.now(); while (!(renderer.info.programs ?? []).every((q) => !q.isReady || q.isReady()) && performance.now() - from < 20000) await rest(); };
   const dusk = new THREE.MeshBasicMaterial({ color: '#070504', fog: false });
@@ -294,6 +313,7 @@ export function createView({ canvas, W, theme, dev, quality = {} }) {
   /** Место видно или спрятано. Спрятанное не рисуется вовсе; его вещи и люди живут, но не показываются. */
   view.turnPlace = (P, on = true) => {
     P.on = P.lit.on = on; P.root.visible = on; stale = true; sightKey = '~'; for (const q of places.values()) if (q.lord === P && q.whole && q.on !== on) view.turnPlace(q, on);      // пристройки — вместе с хозяином
+    if (on) { P.shot = true; view.wake(P.name); }
     if (!on) { if (view.placed === P) view.placed = [...places.values()].find((q) => q.on && !q.lord) ?? null; return P; }
     if (P.lord) { P.ready = true; P.air.frame(W.t, true); for (const p of W.props) if (p.place !== P.name && meshes.has(p) && [...P.lit.rooms.values()].includes(light.roomAt(W.center(p)))) rehome(p); for (const e of chunks.children) if (e.userData.room) { bx.setFromObject(e); if ([...P.lit.rooms.values()].some((r) => r.box && bx.intersectsBox(BX.set(V3.set(...r.box[0]), S3.set(...r.box[1]))))) e.userData.room = null; } if (view.batches) view.reflect(null, P); return P; }      // главным остаётся хозяин: его цвет кадра и даль
     view.placed = P; P.ready = true; if (theme.fog === undefined) scene.fog = null; Object.assign(stage.grade, P.grade); camera.far = P.reach;
@@ -361,7 +381,7 @@ export function createView({ canvas, W, theme, dev, quality = {} }) {
   const draw = () => { batches.sync(camera.position, view.size[1] * Math.min(dpr, 1.5) / (2 * Math.tan(camera.fov * DEG / 2))); renderer.render(scene, camera); if (view.showFront !== false) hand(camera); };
   view.render = (ms = 16, dt = ms / 1000, free = true) => {
     adapt(ms, free); const sh = RUNGS[stage.rung].sh, f = view.dirXZ ?? [0, 0, -1]; renderer.info.reset(); tick++; if (light.on) { light.frame(P.pos, f, dt); layers.frame(W.t); const r = light.here; if (r?.dirty) shots.ask(r, [...places.values()].find((q) => q.lit === r.pl)); shots.step(plain[0], plain[1], stage.fade >= 1); if (stale || sh && tick % sh === 0) { renderer.shadowMap.needsUpdate = true; stale = false; } }
-    stage.frame(draw, camera, light.U); view.calls = renderer.info.render.calls + (view.beam?.calls ?? 0); view.tris = renderer.info.render.triangles + (view.beam?.tris ?? 0); plain = [view.calls - shots.calls, view.tris - shots.tris]; if (!busy && performance.now() - thriftAt > 3000) view.thrift();
+    stage.frame(draw, camera, light.U); view.calls = renderer.info.render.calls + (view.beam?.calls ?? 0); view.tris = renderer.info.render.triangles + (view.beam?.tris ?? 0); plain = [view.calls - shots.calls, view.tris - shots.tris]; if (!busy && performance.now() - thriftAt > 3000) view.thrift(); if (!napping && places.size > 1 && performance.now() - napAt > 1000) nap();
   };
 
   // ---------- снимок ----------

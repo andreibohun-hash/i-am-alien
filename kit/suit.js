@@ -60,6 +60,8 @@ export function createSuits({ view }) {
   const { models, light } = view, S = {};
   /** Загрузить костюм: 'santa' — из kit/art, иначе путь к .glb. */
   S.load = (name) => { let p = all.get(name); if (!p) { const url = /\.glb$/.test(name) ? name : new URL(`./art/${name}.glb`, import.meta.url).href; all.set(name, p = fetch(url).then((r) => { if (!r.ok) throw new Error('Нет рук ' + url); return r.arrayBuffer(); }).then(async (b) => { const glb = parseGlb(b, name), pack = await models.load(glb, url.replace(/[^/]+$/, '')); return prepare(name, glb, pack); })); } return p; };
+  /** Запись набора рук — рядом с моделью: в сборку игры попадает только свой. */
+  S.look = (name) => fetch(new URL(`./art/${name}.json`, import.meta.url)).then((r) => { if (!r.ok) throw new Error('Нет набора рук ' + name); return r.json(); });
   function prepare(name, glb, pack) {
     const D = { name, glb, geo: {}, mat: {}, pull: { value: new THREE.Vector3() }, cuts: [] }, prims = new Map(glb.nodes.filter((n) => n.mesh !== null).map((n) => [n.name, glb.mesh(n.mesh).prims[0]]));
     for (const [k, prim] of prims) { const f = FUR[glb.materials[prim.mat].name], g = models.geometry(pack, prim, null); if (prim.at._COMB) g.setAttribute('aComb', new THREE.BufferAttribute(prim.at._COMB.a, 4, true)); D.geo[k] = f ? shells(g, f.n) : g; if (f?.lay) fins(D.geo[k], g); if (f) D.cuts.push([D.geo[k], f.n]); D.mat[k] = prim.mat; }
@@ -85,7 +87,7 @@ export function createSuits({ view }) {
         for (const { m, x } of side) { m.position.set(x * (hw - 0.055) + st.lag * 0.5, hh + lerp(0.13, -0.012, st.k) - x * st.lag * 0.35, -Z); m.rotation.set(-0.12 * (1 - st.k), 0, st.lag * 1.4); }
       } };
   };
-  /** Тень Крампуса: туша, уши, рога и лапы одной грубой сеткой, которую видит только карта тени фонарика. Глазу она не рисуется; без чужого луча её нет вовсе. */
+  /** Тень рогатого: туша, уши, рога и лапы одной грубой сеткой, которую видит только карта тени фонарика. Глазу она не рисуется; без чужого луча её нет вовсе. */
   S.shade = (W, eye) => {
     const pos = [], idx = [], put = (g, m) => { g.applyMatrix4(m); const b = pos.length / 3; pos.push(...g.attributes.position.array); for (const i of g.index.array) idx.push(i + b); }, M = (x, y, z, sx = 1, sy = sx, sz = sx, rz = 0, rx = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz)), new THREE.Vector3(sx, sy, sz)), ball = () => new THREE.SphereGeometry(1, 12, 8);
     const top = eye + 0.02; put(ball(), M(0, top * 0.5, 0.02, 0.31, top * 0.42, 0.27)); put(ball(), M(0, top * 0.74, 0.02, 0.27, 0.24, 0.22)); put(ball(), M(0, top, 0, 0.135, 0.17, 0.15)); put(new THREE.ConeGeometry(0.05, 0.2, 5), M(0, top - 0.2, -0.1, 1, 1, 1, 0, 2.7));

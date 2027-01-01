@@ -1,6 +1,6 @@
 /* src/beam.js — луч Зиба: рывок («вся полка в воздухе — и об стену»), кража вещи вверх сквозь потолок, удержание. Здесь физика и картинка луча; что можно брать, говорит игра (loose).
    Рывок: вещи срываются, LIFT секунд кружат облаком перед игроком, потом летят туда, куда он смотрит. */
-import { SETS, inSet } from './room.js';
+import { inSet } from './room.js';
 
 export const BEAM = {
   RANGE: 3.9, CONE: 26, MASS: 3.2, BIG: 0.8,      // м; градусов; кг и м: больше пока не по силам (вес растёт по главам)
@@ -11,8 +11,8 @@ export const BEAM = {
 const NONE = (16 << 16) | 0, THRU = (16 << 16) | 59;      // группы kit/world.js: «ни во что» и «сквозь игрока»
 const V3 = (v) => ({ x: v[0], y: v[1], z: v[2] }), DEG = Math.PI / 180;
 
-export function createBeam({ g, loose }) {
-  const { THREE, W, player: P, fx, audio: A, view } = g, R = g.rng, Y = { now: null, on: 0, last: -9, used: new Set(), total: 0 }, sfx = (n, pos, o = {}) => A.sfx(n, { pos, ...o });
+export function createBeam({ g, loose, sets }) {
+  const { THREE, W, player: P, fx, audio: A, view } = g, R = g.rng, Y = { now: null, on: 0, last: -9, used: new Set(), total: 0, top: 3.05 }, sfx = (n, pos, o = {}) => A.sfx(n, { pos, ...o });
   // ---------- картинка: конус из ладоней, кольца по нему, столб вверх ----------
   const mat = (k = 1) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uT: { value: 0 }, uA: { value: 0 }, uK: { value: k } },
     vertexShader: 'varying vec2 vU; varying vec3 vN, vV; void main(){ vU = uv; vec4 p = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-p.xyz); gl_Position = projectionMatrix * p; }',
@@ -30,7 +30,7 @@ export function createBeam({ g, loose }) {
     const p = pillar, kp = p ? Math.min(1, (W.t - p.at) / 0.15) * Math.max(0, Math.min(1, (p.at + p.sec - W.t) / 0.25)) : 0; col.visible = base.visible = kp > 0.01; if (col.visible) { draw(col, [p.pos[0], p.y0, p.pos[2]], [p.pos[0], p.y1, p.pos[2]], p.r); col.material.uniforms.uA.value = kp; col.material.uniforms.uT.value = now; base.position.set(p.pos[0], p.y1 - 0.02, p.pos[2]); base.rotation.set(Math.PI / 2, 0, 0); base.scale.setScalar(p.r * (1.1 + 0.15 * Math.sin(now * 12))); base.material.opacity = kp; } else if (p && W.t > p.at + p.sec) pillar = null;
   };
   const FLAT = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
-  Y.pillar = (pos, { r = 0.42, sec = 1.2, y0 = 0.02, y1 = 3.18 } = {}) => { pillar = { pos: [...pos], r, sec, y0, y1, at: W.t }; };
+  Y.pillar = (pos, { r = 0.42, sec = 1.2, y0 = 0.02, y1 = Y.top + 0.13 } = {}) => { pillar = { pos: [...pos], r, sec, y0, y1, at: W.t }; };
 
   // ---------- что под лучом ----------
   const can = (p) => p.state === 'free' && !p.fixed && !p.use && p.grab !== false && p.mass <= BEAM.MASS && p.size <= BEAM.BIG && !run.some((f) => f.p === p) && Math.hypot(...p.v) < 1.4 && loose(p); const run = [];
@@ -39,7 +39,7 @@ export function createBeam({ g, loose }) {
   Y.find = ({ range = BEAM.RANGE, cone: cn = BEAM.CONE, set: only = null } = {}) => {
     const e = W.eye(), d = W.dir(), l = []; for (const p of W.props) { if (!can(p)) continue; const c = W.center(p), x = [c[0] - e[0], c[1] - e[1], c[2] - e[2]], D = Math.hypot(...x); if (D > range + 0.9) continue; const a = Math.acos(Math.min(1, (x[0] * d[0] + x[1] * d[1] + x[2] * d[2]) / (D || 1))) / DEG; l.push({ p, c, D, a }); }
     const hit = l.filter((o) => o.D <= range && o.a < cn + (o.D < 1.2 ? 14 : 0) && (!only || inSet(only, o.c))).sort((a, b) => a.a + a.D * 5 - b.a - b.D * 5).slice(0, 7).find((o) => clear(e, o.c)); if (!hit) return null;
-    const S = SETS.find((s) => inSet(s, hit.c)), list = l.filter((o) => (S ? inSet(S, o.c) : Math.hypot(o.c[0] - hit.c[0], o.c[2] - hit.c[2]) < BEAM.NEAR && Math.abs(o.c[1] - hit.c[1]) < BEAM.TALL)).sort((a, b) => a.D - b.D).slice(0, BEAM.MAX), at = [0, 1, 2].map((i) => list.reduce((s, o) => s + o.c[i], 0) / list.length);
+    const S = sets().find((s) => inSet(s, hit.c)), list = l.filter((o) => (S ? inSet(S, o.c) : Math.hypot(o.c[0] - hit.c[0], o.c[2] - hit.c[2]) < BEAM.NEAR && Math.abs(o.c[1] - hit.c[1]) < BEAM.TALL)).sort((a, b) => a.D - b.D).slice(0, BEAM.MAX), at = [0, 1, 2].map((i) => list.reduce((s, o) => s + o.c[i], 0) / list.length);
     return { list: list.map((o) => o.p), at, hit: hit.c, set: S ?? null, big: list.length >= BEAM.FULL };
   };
   let seen = -1; Y.look = () => { if (W.t - seen > 0.09 || W.t < seen) { seen = W.t; Y.now = W.t - Y.last < BEAM.GAP || P.held || P.hide || !P.enabled ? null : Y.find(Y.hint ?? {}); } return Y.now; };
@@ -57,14 +57,14 @@ export function createBeam({ g, loose }) {
       const sp = BEAM.SPEED * (0.8 + R() * 0.4) / (0.9 + p.mass * 0.25), s = (R() - 0.5) * 5.5, w = [o.f[0] * sp + o.side[0] * s, 1.2 + R() * 2.2 + o.f[1] * sp * 0.6, o.f[2] * sp + o.side[2] * s]; p.body.setGravityScale(1, true); p.col.setCollisionGroups(THRU); if (p.brk) p.brk = { ...p.brk, tough: false }; p.body.enableCcd(true); p.body.setLinvel(V3(w), true); p.v = w; p.by = 'player'; p.byAt = W.t; p.fresh = true; run.splice(i, 1); run0.push(o); g.after(3, () => { const j = run0.indexOf(o); if (j >= 0) run0.splice(j, 1); });
     }
     for (let i = lifts.length - 1; i >= 0; i--) { const o = lifts[i], p = o.p, t = W.t - o.at; if (!W.props.includes(p) || p.state !== 'free') { lifts.splice(i, 1); o.done?.(); continue; } const c = W.center(p); let w;
-      if (t < o.hold) { const e = W.eye(), d = W.dir(), D = Math.min(0.95 + p.size * 0.4, W.look(3).dist - 0.1), to = o.hover ??= null ?? [e[0] + d[0] * D, Math.max(0.9, e[1] + 0.08), e[2] + d[2] * D]; w = to.map((v2, j) => (v2 - c[j]) * (4 + t * 16)); }
-      else { if (!o.up) { o.up = true; o.y = c[1]; Y.pillar(c, { r: Math.max(0.3, p.size * 0.75), sec: 1.05, y0: 0.02, y1: 3.18 }); sfx('beamup', c, { vol: 1 }); } const u = t - o.hold; w = [(o.hover[0] - c[0]) * 8, 0.6 + u * u * 16, (o.hover[2] - c[2]) * 8]; if (c[1] > 2.95 || u > 1.3) { fx.burst([c[0], 3.05, c[2]], 'ring', { n: 3, color: '#c48bff' }); fx.burst([c[0], 3, c[2]], 'stars', { n: 8, color: '#d9b0ff' }); sfx('pop', c, { pitch: 1.4 }); lifts.splice(i, 1); W.removeProp(p); o.done?.(); continue; } }
+      if (t < o.hold) { const e = W.eye(), d = W.dir(), D = Math.min(0.95 + p.size * 0.4, W.look(3).dist - 0.1), to = o.hover ??= [e[0] + d[0] * D, Math.max(0.9, e[1] + 0.08), e[2] + d[2] * D]; w = to.map((v2, j) => (v2 - c[j]) * (4 + t * 16)); }
+      else { if (!o.up) { o.up = true; o.y = c[1]; Y.pillar(c, { r: Math.max(0.3, p.size * 0.75), sec: 1.05, y0: 0.02 }); sfx('beamup', c, { vol: 1 }); } const u = t - o.hold; w = [(o.hover[0] - c[0]) * 8, 0.6 + u * u * 16, (o.hover[2] - c[2]) * 8]; if (c[1] > Y.top - 0.1 || u > (Y.top > 4 ? 1.7 : 1.3)) { fx.burst([c[0], c[1], c[2]], 'ring', { n: 3, color: '#c48bff' }); fx.burst([c[0], c[1], c[2]], 'stars', { n: 8, color: '#d9b0ff' }); sfx('pop', c, { pitch: 1.4 }); lifts.splice(i, 1); W.removeProp(p); o.done?.(); continue; } }
       const L = Math.hypot(...w), m = Math.min(1, 9 / (L || 1)); p.body.setLinvel(V3(w.map((v2) => v2 * m)), true); p.body.setAngvel(V3([0, 2.5 + Math.max(0, t - o.hold) * 9, 0]), true); }
   };
   // ---------- украсть: вещь подлетает, даёт себя рассмотреть и уходит столбом вверх, в тарелку ----------
-  const lifts = []; Y.steal = (p, done = null, { hold = 0.62 } = {}) => { if (!p || p.state !== 'free') return false; W.knock(p, [0, 1, 0], 0.01, 'player'); p.hp = 9; if (p.brk) p.brk = { ...p.brk, tough: true, speed: 99 }; p.body.setGravityScale(0, true); p.col.setCollisionGroups(NONE); p.ghostUntil = 1e9; lifts.push({ p, at: W.t, hold, done }); Y.ray(() => (W.props.includes(p) ? W.center(p) : null), Math.max(0.14, p.size * 0.5), hold + 0.1); Y.on = W.t + hold + 0.2; g.hands.gesture('take', { sec: hold }); sfx('beam', null, { vol: 0.6, pitch: 1.3 }); return true; };
+  const lifts = []; Y.steal = (p, done = null, { hold = 0.62, hover = null } = {}) => { if (!p || p.state !== 'free') return false; W.knock(p, [0, 1, 0], 0.01, 'player'); p.hp = 9; if (p.brk) p.brk = { ...p.brk, tough: true, speed: 99 }; p.body.setGravityScale(0, true); p.col.setCollisionGroups(NONE); p.ghostUntil = 1e9; lifts.push({ p, at: W.t, hold, hover, done }); Y.ray(() => (W.props.includes(p) ? W.center(p) : null), Math.max(0.14, p.size * 0.5), hold + 0.1); Y.on = W.t + hold + 0.2; g.hands.gesture('take', { sec: hold }); sfx('beam', null, { vol: 0.6, pitch: 1.3 }); return true; };
   /** Светится ли луч прямо сейчас: это и видят люди. Мелочь в руке (вилка, кетчуп) — не в счёт. */
   Object.defineProperty(Y, 'lit', { get: () => W.t < Y.on || !!P.held && P.held.size > 0.3 });
-  Y.busy = () => run.length > 0 || lifts.length > 0;
+  Y.busy = () => run.length > 0 || lifts.length > 0 || !!Y.drag?.on;      // drag.js: вещь за пальцем
   return Y;
 }

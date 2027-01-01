@@ -1,7 +1,8 @@
 /* src/alarm.js — опасность, правила без картинки. Одна мысль: «луч на глазах у людей — они достают телефон».
    calm   — можно ходить у всех на виду: «милый костюм, малыш». Луч при свидетеле заполняет его телефон (film).
    look   — грохнуло или снимали: человек идёт смотреть. Увидит тебя — снимает. Спрятался или скрылся из виду — пожмёт плечами.
-   beige  — снимок отправлен: едут двое в бежевом, входят, ищут. Нашли — багажник; спрятался — уезжают.
+   beige  — снимок отправлен, идёт отсчёт. Правило одно: к нулю на виду — ловят всегда; спрятался — не ловят никогда.
+   search — ищут, а ты в укрытии: пересидел — уезжают; вылез при них — поймали.
    Кто кого видит, решает вызывающий: tick({ dt, eyes: [{ id, k }], beam, hidden, there }). k — 0…1, насколько ясно видит. */
 export const ALARM = {
   SEE: 0.3,                       // яснее этого — видит
@@ -11,7 +12,7 @@ export const ALARM = {
   HUH: 2.2,                       // с: потерял из виду — идёт смотреть
   COME: 6, FIND: 3.1, MEH: 1.5,   // с: дольше не идёт; столько ругается над находкой; столько смотрит, если ничего не нашёл
   SURE: 0.3,                      // доля съёмки: меньше — «показалось», смотреть не идёт
-  CALL: 3.5, SEARCH: 5, GRAB: 0.9,      // с: едут; ищут; столько тебя видно — поймали
+  CALL: 4.5, SEARCH: 4.5, PEEK: 0.35,      // с: отсчёт; ищут; столько можно высунуться, пока они здесь
   REST: 35, GAP: 90,              // с: столько тишины после тревоги; от начала одной тревоги до начала следующей — не меньше
   FLASH: 40,                      // с: перезарядка Вспышки
 };
@@ -30,14 +31,14 @@ export function createAlarm({ emit = () => {}, C = ALARM } = {}) {
   A.canFlash = () => A.flash <= 0 && (A.film > 0.12 && A.mode !== 'beige' && A.mode !== 'search');
   A.wipe = () => { if (!A.canFlash()) return false; A.flash = C.FLASH; const id = A.by; calm('flash'); emit('flash', { id }); return true; };
   A.reset = () => { go('calm'); A.film = A.grab = 0; A.by = A.who = A.deed = null; A.rest = Math.max(A.rest, 7); };
-  A.busy = () => A.mode !== 'calm';
+  A.busy = () => A.mode !== 'calm'; const got = () => { go('calm'); A.film = A.grab = 0; A.end(); emit('caught', {}); };
   A.tick = ({ dt, eyes = [], beam = false, hidden = false }) => {
     A.t += dt; A.clock += dt; A.rest = Math.max(0, A.rest - dt); A.flash = Math.max(0, A.flash - dt); if (A.off) return;
     const best = hidden || A.nofail ? null : eyes.filter((e) => e.k > C.SEE).sort((a, b) => b.k - a.k)[0] ?? null;
-    if (A.mode === 'beige') { if (A.t >= C.CALL) { go('search'); A.grab = 0; emit('search', {}); } return; }
+    if (A.mode === 'beige') { if (A.t < C.CALL) return; if (!hidden && !A.nofail) return got(); go('search'); A.grab = 0; emit('search', {}); return; }
     if (A.mode === 'search') {
-      A.grab = best?.agent ? A.grab + dt / C.GRAB : Math.max(0, A.grab - dt); if (A.grab >= 1) { go('calm'); A.film = A.grab = 0; A.end(); emit('caught', { by: best.id }); return; }
-      if (A.t >= C.SEARCH && A.grab <= 0.05) { emit('beige.out', {}); calm('beige'); } return;
+      if (!hidden && !A.nofail) { A.grab += dt / C.PEEK; if (A.grab >= 1) got(); return; }
+      if (A.t >= C.SEARCH) { emit('beige.out', {}); calm('beige'); } return;
     }
     // телефон: начинает тот, кто увидел луч; в «look» хватает и самого инопланетянина
     const look = A.mode === 'look', easy = !look && A.ease(), start = best && (beam && !easy || look && A.t > (A.arrived ? 0.4 : C.GRACE)), on = best && (start || A.by);

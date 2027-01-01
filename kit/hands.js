@@ -8,15 +8,13 @@ import { mulberry32 } from './pure.js';
 import { DEG, clamp, lerp, ease, smooth, spring, add, sub, mul, mix, len, qEuler, qMul, qInv, qRot, qAxis, qSlerp, norm, Q0 } from './math.js';
 
 /** Наборы рук. fingers — сколько, fat — толщина, long — длина пальцев; claw — ногти; sleeve — рукав; fur — клочья шерсти.
-    suit — руки из модели (kit/art/<имя>.glb, собирает tools/hands): bend — предел сгиба двух суставов в градусах, pad — толщина ладони, м; belly — ступень живота 0–2; hand — свои числа к позам HAND, grips — к хватам; instead — каким хватом брать вместо обычного; fit — до какой длины уменьшать вещь, м; thick — от середины кисти до кожи ладони, м; clasp — пальцы сгибаются до касания; eager — насколько рука тянется к тому, что под прицелом; twist — доля поворота кисти, которую берёт предплечье. */
+    bare — рук нет. Имени нет в таблице — запись лежит рядом с моделью, kit/art/<имя>.json. suit — руки из модели (kit/art/<имя>.glb, собирает tools/hands): bend — предел сгиба двух суставов в градусах, pad — толщина ладони, м; belly — ступень живота 0–2; hand — свои числа к позам HAND, grips — к хватам; instead — каким хватом брать вместо обычного; fit — до какой длины уменьшать вещь, м; thick — от середины кисти до кожи ладони, м; clasp — пальцы сгибаются до касания; eager — насколько рука тянется к тому, что под прицелом; twist — доля поворота кисти, которую берёт предплечье. */
 export const ARMS = {
   human: { skin: '#f0b48e', tip: '#f7a58a', sleeve: '#3f8fe8', cuff: '#ffffff', fingers: 4, fat: 1, long: 1, size: 1.12 },
   work: { skin: '#f7a928', tip: '#ffbe4d', sleeve: '#2f6f86', cuff: '#e07f1d', fingers: 4, fat: 1.28, long: 0.94, size: 1.16, puff: 1.25 },
   alien: { skin: '#4fc9b0', tip: '#b8ff9e', sleeve: '#6a57c9', cuff: '#ffd34d', fingers: 3, fat: 1.12, long: 1.42, size: 1.2, bulb: 1.55 },
   fur: { skin: '#7a4a2e', tip: '#c98f68', palm: '#d9a27c', fingers: 4, fat: 1.5, long: 0.86, size: 1.2, claw: '#3a2a20', fur: 42, arm: 1.5 },
-  santa: { suit: 'santa', fingers: 1, fat: 1.7, long: 1, size: 1.06, bend: [66, 74], pad: 0.02, belly: 1, elbow: [0.62, -0.5, -0.1], pinch: [-0.07, -0.03, -0.12] },
-  krampus: { suit: 'krampus', horns: true, eager: 0.06, fingers: 3, fat: 1.6, long: 1, size: 1.06, bend: [62, 74, 50], twist: 0.9, thick: 0.034, clasp: true, fit: 0.23, instead: { cup: 'wrap', tray: 'wrap', flat: 'wrap' }, elbow: [0.56, -0.62, 0.02], pinch: [-0.07, -0.035, -0.15],
-    hand: { idle: { ax: 0.77, ay: -0.76, z: -0.58, r: [50, -6, 16], c: [0.24, 0.32, 0.4, 0.4] } } },
+  none: { bare: true, size: 1, hand: { hold: { ax: 0, ay: -0.62, z: -0.5, r: [30, 0, 78] } } },      // рук нет: лапы, клюв или щупальца рисует игра; вещь держится по центру снизу
 };
 // Позы. p — место кисти, r — поворот [наклон вверх, внутрь, крен], c — сжатие пальцев 0–1 (число или на каждый), th — большой палец, sp — разведение.
 // ax, ay — доли полуэкрана: рука стоит у края любого экрана одинаково.
@@ -74,6 +72,7 @@ function armRig(o, pal, mat) {      // правая рука; пальцы вд�
   if (o.claw) pieces.push(...xs.map((x, i) => ({ b: 'b' + i, parts: [{ g: 'k', c: o.claw, p: [0, 0.004, -L[i] * 0.5 - r * 0.7], s: [r * 0.55, 0.026, r * 0.5], r: [-78, 0, 0] }] })));
   return createRig({ bones, pieces, pal, mat, key: 'arm' + JSON.stringify(o) });
 }
+const bareRig = () => ({ mesh: new THREE.Group(), bones: Object.fromEntries(['hand', 'arm', 't0', 't1'].map((n) => [n, new THREE.Group()])) });      // движения считаются, рисовать нечего
 const turnZ = (q) => { const a = 2 * Math.atan2(q[2], q[3]); return a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a; };      // насколько поворот закручен вокруг своей оси z
 const UP = new THREE.Vector3(0, 1, 0), shade = (c, k) => '#' + [1, 3, 5].map((i) => Math.round(clamp(parseInt(c.slice(i, i + 2), 16) * k, 0, 255)).toString(16).padStart(2, '0')).join('');
 const QS = (o, q) => o.quaternion.set(q[0], q[1], q[2], q[3]);
@@ -89,9 +88,11 @@ export function createHands({ view, W, theme, kind = 'human' }) {
   const brim = (p) => { if (!brims.has(p)) { const b = p.model.box; let m = 0; view.meshOf(p).traverse((o) => { const a = !o.userData.write && o.geometry?.attributes?.position; if (a) for (let i = 0; i < a.count; i++) if (a.getY(i) < b.c[1] - b.h[1] * 0.8) m = Math.max(m, Math.abs(a.getX(i) - b.c[0])); }); brims.set(p, m / Math.max(1e-3, b.h[0])); } return brims.get(p); };
 
   /** Набор рук: имя из ARMS или своя запись { ...ARMS.human, skin, sleeve … }. */
-  H.set = (k, extra) => { const o = { ...(typeof k === 'string' ? ARMS[k] : k), ...extra }; if (!o.skin && !o.suit) throw new Error('Нет набора рук ' + k); H.kind = typeof k === 'string' ? k : 'own'; H.look = o;
+  H.set = (k, extra) => {
+    if (typeof k === 'string' && !ARMS[k]) { const job = H.job = suits.look(k).then((o) => { if (H.job !== job) return H.ready; H.set(o, extra).kind = k; return H.ready; }); H.ready = job; return H; }      // набор со своей моделью: запись читается из kit/art
+    const o = { ...(typeof k === 'string' ? ARMS[k] : k), ...extra }; if (!o.skin && !o.suit && !o.bare) throw new Error('Нет набора рук ' + k); H.job = null; H.kind = typeof k === 'string' ? k : 'own'; H.look = o; if (!o.suit) H.suit = null;
     const put = (make) => { for (const h of hands) { h.rig?.mesh.removeFromParent(); h.rig = make(); h.rig.mesh.frustumCulled = false; h.rig.mesh.scale.setScalar(o.size); h.g.add(h.rig.mesh); } };
-    H.belly?.free(); H.belly = null; H.horns?.free(); H.horns = null; H.shade?.free(); H.shade = null; if (!o.suit) { put(() => armRig(o, theme.palette, view.MAT)); H.ready = Promise.resolve(H); return H; }
+    H.belly?.free(); H.belly = null; H.horns?.free(); H.horns = null; H.shade?.free(); H.shade = null; if (!o.suit) { put(o.bare ? bareRig : () => armRig(o, theme.palette, view.MAT)); H.ready = Promise.resolve(H); return H; }
     // руки из модели догружаются: g.start() их дождётся, на ходу до тех пор видны прежние
     H.ready = suits.load(o.suit).then((D) => { if (H.look !== o) return H; H.suit = D; put(() => suits.arm(D)); if (o.belly !== undefined && o.belly !== null && D.geo.belly) { H.belly = suits.belly(D, W); H.belly.set(o.belly); H.belly.size = o.belly; } if (o.horns && D.geo.horn) { H.horns = suits.horns(D); H.shade = suits.shade(W, Math.max(0.8, P.eye ?? 1.4)); } return H; }); return H;
   };

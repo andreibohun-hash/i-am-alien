@@ -56,7 +56,7 @@ export function createGo({ g, way, busy = () => false }) {
   const ready = (at) => { if (!g.W.mainWill()) return false; return !!G.ready?.(at); };
   const turn = (dt, yaw, pitch) => { const d = angDiff(P.yaw, yaw); P.yaw += clamp(d * ease(dt, GO.TURN), -GO.RATE * dt, GO.RATE * dt); P.pitch += (pitch - P.pitch) * ease(dt, GO.TURN); return Math.abs(d) + Math.abs(pitch - P.pitch); };
   G.step = (dt, now) => {
-    jam(now);
+    if (P.hide) { after = null; J.n = 0; } jam(now);      // спрятался — прежний поход забыт: сам к делу не пойдёт
     // пришёл, а вещь отъехала (пнул, задел) и пальцем ещё не трогали — догоняем, не больше двух раз
     if (!A && after) { const w = after, p = w.f(); if (now > w.till || w.n > 1 || !p || P.held || way.alarm || busy()) after = null; else if ((w.off = ready(p) ? 0 : w.off + dt) > 0.35) { after = null; if (G.to(w.f)) A.again = w.n + 1; } }
     if (!A) { help(dt, now); last = P.yaw; return; } last = P.yaw; lookAt = -9;

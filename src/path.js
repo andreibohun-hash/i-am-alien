@@ -2,7 +2,9 @@
    A* по сетке и спрямление. Клетки помнятся TTL секунд: мебель двигают. */
 import RAPIER from '../vendor/rapier.js';
 
-const C = 0.2, TTL = 6, LIFT = 0.3, M = 0.05, X = [11.4, 34], Z = [9.1, 27.6], MAX = 9000;      // клетка, м; память клетки, с; выше ступеньки; запас вокруг тела, м; границы
+const C = 0.2, TTL = 6, LIFT = 0.3, M = 0.05, MAX = 9000;      // клетка, м; память клетки, с; выше ступеньки; запас вокруг тела, м; границы
+/** Границы дороги, м: у каждой главы свои (main.js). */
+export const AREA = { X: [11.4, 34], Z: [9.1, 27.6] };
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 /** Достаёт ли взгляд из from до at: вещь может быть утоплена в мебель. */
 export function touches(ray, from, at) { const h = ray(from, at, { onlyStatic: true }); if (h.clear) return true; const D = Math.hypot(...at.map((v, i) => v - from[i])), d = h.pos ? Math.hypot(...h.pos.map((v, i) => v - from[i])) : 0; return D - d < 0.35; }
@@ -32,11 +34,11 @@ export function createPath({ g }) {
   const W = g.W, P = g.player, R = W.R, G = {}, cache = new Map(), q0 = { x: 0, y: 0, z: 0, w: 1 };
   let owner = new Map(), seen = -9; const list = () => { if (W.t - seen < 1) return; seen = W.t; owner = new Map(W.props.map((p) => [p.body?.handle, p])); }, npc = (b) => W.npcs.some((n) => n.body?.handle === b.handle);
   /** Дверь, которую можно открыть рукой, дороге не преграда: «иди сам» её толкнёт. */
-  G.door = (p) => !!p && /^(entrance|kitchen|restroom|back)$/.test(p.id) && !!p.use; const solid = (c) => { const b = c.parent(); if (c.handle === P.col.handle || c.isSensor()) return false; if (!b) return true; const p = owner.get(b.handle); return p ? !G.door(p) && p !== P.held && (p.fixed || p.size >= 0.32 && !(p.mass < 1.5 && p.size < 0.6) || p.mass >= 5) : !npc(b); };
+  G.door = (p) => !!p && /^(entrance|kitchen|restroom|back|shop_[lr]|stock|lot|booth)$/.test(p.id) && !!p.use; const solid = (c) => { const b = c.parent(); if (c.handle === P.col.handle || c.isSensor()) return false; if (!b) return true; const p = owner.get(b.handle); return p ? !G.door(p) && p !== P.held && (p.fixed || p.size >= 0.32 && !(p.mass < 1.5 && p.size < 0.6) || p.mass >= 5) : !npc(b); };
   G.closed = (q) => { const l = Math.hypot(q[0] - P.pos[0], q[2] - P.pos[2]); if (l < 0.05) return null; const a = [P.pos[0], P.pos[1] + 0.8, P.pos[2]], k = Math.min(1.1, l + 0.3) / l, h = W.ray(a, [a[0] + (q[0] - a[0]) * k, a[1], a[2] + (q[2] - a[2]) * k], { ignore: ['player'] }), p = h.clear ? null : W.prop(h.by?.id); return G.door(p) && !p.on ? p : null; };
   let body = null; const shape = () => { const r = P.col.radius(), h = Math.max(0.05, P.col.halfHeight() - LIFT / 2); if (!body || body.radius !== r || body.halfHeight !== h) { body = Object.assign(Object.create(Object.getPrototypeOf(P.col.shape)), P.col.shape, { radius: r, halfHeight: h }); cache.clear(); } return body; };
   function free(ix, iz) {
-    const key = ix + ',' + iz, v = cache.get(key); if (v && W.t - v.t < TTL) return v.ok; const x = ix * C, z = iz * C; let ok = x > X[0] && x < X[1] && z > Z[0] && z < Z[1], wide = true;
+    const key = ix + ',' + iz, v = cache.get(key); if (v && W.t - v.t < TTL) return v.ok; const x = ix * C, z = iz * C; let ok = x > AREA.X[0] && x < AREA.X[1] && z > AREA.Z[0] && z < AREA.Z[1], wide = true;
     if (ok) { const f = W.ray([x, 1, z], [x, -0.6, z], { onlyStatic: true }); ok = !f.clear && Math.abs(f.pos[1]) < 0.3; } if (ok) { const up = P.body.translation().y - P.pos[1]; for (const [dx, dz] of [[0, 0], [M, M], [-M, M], [M, -M], [-M, -M]]) if (ok && wide && R.intersectionWithShape({ x: x + dx, y: up + LIFT / 2, z: z + dz }, q0, shape(), undefined, P.col.collisionGroups(), undefined, undefined, solid)) { if (dx) wide = false; else ok = false; } }
     const k = ok ? wide ? 2 : 1 : 0; cache.set(key, { ok: k, t: W.t + g.rng() }); return k;
   }
